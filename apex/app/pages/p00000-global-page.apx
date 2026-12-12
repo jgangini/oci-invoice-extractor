@@ -1,4 +1,456 @@
 page 0 (
     name: Global Page
+    region credits (
+        name: AI Cloud Tech Next credits
+        type: staticContent
+        source {
+            htmlCode:
+            ```html
+            <style>
+              :root {
+                --inv-control-focus: #8a7564;
+                --inv-oracle-red: #c74634;
+                --inv-neutral-ink: #292724;
+                --inv-neutral-muted: #56514d;
+                --inv-neutral-border: #e6e2de;
+                --inv-neutral-wash: #f7f5f3;
+              }
+              :is(#t_Header, #t_Body_nav, #t_Footer) { --inv-control-focus: #ece4dc; }
+              #t_Header::before { background-color: var(--inv-oracle-red); }
+              #t_TreeNav .a-TreeView-row.is-selected { box-shadow: inset 4px 0 var(--inv-oracle-red); }
+              :is(button, input, select, textarea, a[href], summary, [contenteditable], [tabindex]):focus {
+                outline: none !important;
+              }
+              :is(button, input, select, textarea, a[href], summary, [contenteditable], [tabindex]):focus-visible {
+                outline: 2px solid var(--inv-control-focus) !important;
+                outline-offset: -2px !important;
+              }
+              :is(input, select, textarea, button):focus { box-shadow: none !important; }
+              :is(input, select, textarea):focus { border-color: #b9b2ac !important; }
+              select:focus:open { outline: none !important; }
+              :is(label, .a-FileDrop):focus-within { outline: none !important; box-shadow: none !important; }
+              .a-FileDrop:has(:focus-visible) { outline: 2px solid var(--inv-control-focus) !important; outline-offset: -2px; }
+              :is(dialog[open], .ui-dialog[role="dialog"]):focus { outline: none !important; }
+              .t-Region-headerItems--title:has(> .inv-header-back:not([hidden])) {
+                display: flex; align-items: center; gap: .625rem;
+              }
+              .inv-header-back:not([hidden]) {
+                display: inline-grid; place-items: center; flex: none;
+                inline-size: 2.25rem; block-size: 2.25rem; padding: 0;
+                background: #fff; color: var(--inv-neutral-ink);
+                border: 1px solid var(--inv-neutral-border); border-radius: .375rem;
+              }
+              .inv-header-back:hover { background: var(--inv-neutral-wash); }
+              .inv-scroll-frame {
+                min-block-size: 0;
+                overflow: auto;
+                scrollbar-width: thin;
+                scrollbar-color: #a29c95 var(--inv-neutral-wash);
+                border: 1px solid var(--inv-neutral-border);
+                border-block-end-color: #cbc5bf;
+                border-radius: .375rem;
+                background: var(--inv-neutral-wash);
+              }
+              @supports selector(::-webkit-scrollbar) {
+                .inv-scroll-frame { scrollbar-width: auto; scrollbar-color: auto; }
+                .inv-scroll-frame::-webkit-scrollbar { width: 8px; height: 8px; }
+                .inv-scroll-frame::-webkit-scrollbar-button { display: none; }
+                .inv-scroll-frame::-webkit-scrollbar-track { margin-top: var(--inv-scroll-header, 0px); }
+                .inv-scroll-frame::-webkit-scrollbar-track:horizontal { margin-top: 0; }
+                .inv-scroll-frame::-webkit-scrollbar-thumb { background: #a29c95; border: 2px solid var(--inv-neutral-wash); border-radius: 8px; }
+              }
+              @media (forced-colors: active) {
+                .inv-scroll-frame { scrollbar-color: auto; }
+                .inv-scroll-frame::-webkit-scrollbar-thumb { background: CanvasText; border-color: Canvas; }
+              }
+              .t-Body-main:has(.inv-credits) { padding-block-end: 2.75rem; }
+              #t_Footer:has(.inv-credits) {
+                position: fixed;
+                inset: auto 0 0;
+                z-index: 30;
+                padding: 0;
+                background: #161412;
+                border-block-start: 1px solid #342722;
+                color: #d5cfca;
+              }
+              #t_Footer:has(.inv-credits) .t-Footer-body {
+                display: block;
+                inline-size: 100%;
+                padding: 0;
+              }
+              #t_Footer:has(.inv-credits) .t-Footer-apex { display: none; }
+              #t_Footer:has(.inv-credits) #t_Footer_topButton { display: none; }
+              .inv-credits {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                justify-content: flex-end;
+                gap: .125rem .75rem;
+                min-block-size: 2.5rem;
+                padding: .375rem 1rem;
+                font-size: .75rem;
+                line-height: 1.35;
+                text-align: end;
+              }
+              .inv-settings-icon::before {
+                content: "";
+                display: inline-block;
+                inline-size: 1.05em;
+                block-size: 1.05em;
+                vertical-align: -.12em;
+                background: currentColor;
+                mask: url("data:image/svg+xml,%3C%3Fxml%20version%3D%271.0%27%20encoding%3D%27utf-8%27%3F%3E%0A%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22currentColor%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%0A%20%20%3Cpath%20d%3D%22M9.671%204.136a2.34%202.34%200%200%201%204.659%200%202.34%202.34%200%200%200%203.319%201.915%202.34%202.34%200%200%201%202.33%204.033%202.34%202.34%200%200%200%200%203.831%202.34%202.34%200%200%201-2.33%204.033%202.34%202.34%200%200%200-3.319%201.915%202.34%202.34%200%200%201-4.659%200%202.34%202.34%200%200%200-3.32-1.915%202.34%202.34%200%200%201-2.33-4.033%202.34%202.34%200%200%200%200-3.831A2.34%202.34%200%200%201%206.35%206.051a2.34%202.34%200%200%200%203.319-1.915%22%20%2F%3E%0A%20%20%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%223%22%20%2F%3E%0A%3C%2Fsvg%3E") center / contain no-repeat;
+              }
+              .inv-credits span { display: inline-flex; align-items: center; gap: .3125rem; }
+              .inv-credits svg { color: var(--inv-oracle-red); }
+              .inv-credits a {
+                color: color-mix(in srgb, var(--inv-oracle-red) 80%, white);
+                font-weight: 600;
+                text-decoration: underline;
+                text-underline-offset: .16em;
+              }
+              .inv-credits a:hover { color: color-mix(in srgb, var(--inv-oracle-red) 70%, white); }
+              .inv-credits-divider { inline-size: .25rem; block-size: .25rem; border-radius: 50%; background: #837b76; }
+              @media (max-width: 36rem) {
+                .t-Body-main:has(.inv-credits) { padding-block-end: 4.25rem; }
+                .inv-credits .inv-credits-divider { display: none; }
+              }
+              @media (prefers-reduced-motion: no-preference) {
+                @view-transition { navigation: auto; }
+                ::view-transition-old(root) { animation-duration: 150ms; }
+                ::view-transition-new(root) { animation-duration: 250ms; }
+                #t_Header, #t_Footer:has(.inv-credits) { view-transition-name: none; }
+              }
+              :root {
+                --batch-ink: #292724;
+                --batch-muted: #56514d;
+                --batch-border: #e6e2de;
+                --batch-wash: #f7f5f3;
+              }
+              .inv-fields-scroll {
+                max-inline-size: 100%;
+                max-block-size: min(28rem, 56dvh);
+              }
+              .inv-fields-table {
+                inline-size: 100%;
+                min-inline-size: 45rem;
+                border-collapse: collapse;
+                table-layout: fixed;
+                background: #fff;
+              }
+              .inv-fields-table :is(th, td) {
+                padding: .5rem .625rem;
+                border: 0;
+                border-block-end: 1px solid var(--batch-border);
+                color: var(--batch-ink);
+                font-size: .875rem;
+                line-height: 1.35;
+                vertical-align: middle;
+              }
+              .inv-fields-table th { text-align: start; }
+              .inv-fields-table thead th:nth-child(1) { inline-size: 2.25rem; }
+              .inv-fields-table thead th:nth-child(2) { inline-size: 22%; }
+              .inv-fields-table thead th:nth-child(4) { inline-size: 3.5rem; }
+              .inv-fields-table thead th:nth-child(5) { inline-size: 7rem; }
+              .inv-fields-table thead th:nth-child(7) { inline-size: 7rem; }
+              .inv-fields-table thead th:nth-child(8) { inline-size: 5rem; }
+              .inv-fields-table :is(th, td):is(:nth-child(4), :nth-child(5), :nth-child(7), :nth-child(8)) { white-space: nowrap; }
+              .inv-fields-table :is(th, td):is(:first-child, :nth-child(4), :nth-child(7), :nth-child(8)) { text-align: center; }
+              .inv-fields-table td:first-child {
+                font-variant-numeric: tabular-nums;
+                white-space: nowrap;
+              }
+              .inv-fields-table thead th {
+                position: sticky;
+                inset-block-start: 0;
+                background: var(--batch-wash);
+                color: var(--batch-muted);
+                font-size: .8125rem;
+                font-weight: 650;
+              }
+              .inv-fields-table tbody tr:focus-within > *,
+              .inv-fields-table tbody tr:hover > * { background: var(--batch-wash); }
+              .inv-fields-table :is(td, th) { overflow-wrap: anywhere; }
+              .inv-batch-icon {
+                display: inline-grid;
+                place-items: center;
+                inline-size: 2.25rem;
+                block-size: 2.25rem;
+                flex: 0 0 auto;
+                padding: 0;
+                border: 1px solid var(--batch-border);
+                border-radius: .375rem;
+                background: white;
+                color: var(--batch-ink);
+                cursor: pointer;
+              }
+              .inv-batch-icon > svg { display: block; }
+              .inv-batch-icon:hover { background: var(--batch-wash); border-color: #b9b2ac; }
+              .inv-batch-dialog {
+                inline-size: min(63rem, calc(100vw - 2rem));
+                max-block-size: calc(100dvh - 2rem);
+                box-sizing: border-box;
+                padding: 0;
+                border: 1px solid var(--batch-border);
+                border-radius: .75rem;
+                background: white;
+                color: var(--batch-ink);
+                box-shadow: 0 1.25rem 4rem rgb(27 23 19 / .25);
+                scrollbar-width: thin;
+              }
+              .inv-batch-dialog[data-review] { inline-size: min(30rem, calc(100vw - 2rem)); }
+              .inv-batch-dialog::backdrop { background: rgb(27 23 19 / .64); }
+              .inv-batch-dialog[open] { animation: inv-dialog-enter 220ms cubic-bezier(.22, 1, .36, 1) both; }
+              .inv-batch-dialog[data-closing] { animation: inv-dialog-exit 130ms ease-in both; }
+              @keyframes inv-dialog-enter { from { transform: scale(.96); opacity: 0; } }
+              @keyframes inv-dialog-exit { to { transform: scale(.98); opacity: 0; } }
+              .inv-batch-dialog-header {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: .75rem;
+                padding: .875rem 1rem;
+                border-block-end: 1px solid var(--batch-border);
+              }
+              .inv-batch-dialog-header h2 {
+                margin: 0;
+                font-size: 1.125rem;
+                line-height: 1.4;
+                overflow-wrap: anywhere;
+              }
+              .inv-batch-dialog-body { padding: .75rem 1rem 1rem; }
+              .inv-batch-dialog-body [role="status"]:empty,
+              .inv-batch-dialog-body [role="alert"]:empty { display: none; }
+              .inv-batch-dialog-body [role="status"] { margin-block: .5rem; color: var(--batch-muted); }
+              .inv-batch-dialog-body [role="status"].is-loading::before {
+                content: "";
+                display: inline-block;
+                inline-size: .8rem;
+                block-size: .8rem;
+                margin-inline-end: .5rem;
+                border: 2px solid var(--batch-border);
+                border-inline-start-color: var(--batch-muted);
+                border-radius: 50%;
+                vertical-align: -.07rem;
+                animation: inv-batch-spin .8s linear infinite;
+              }
+              @keyframes inv-batch-spin { to { transform: rotate(360deg); } }
+              .inv-batch-state {
+                display: inline-block;
+                padding: .125rem .375rem;
+                border-radius: .25rem;
+                background: var(--batch-wash);
+                color: var(--batch-muted);
+                white-space: nowrap;
+              }
+              .inv-batch-state[data-state="APROBADO"] { background: #e0efe5; color: #164222; }
+              .inv-batch-state[data-state="REVISAR"] { background: #f4ead1; color: #65440b; }
+              .inv-batch-state[data-state="DISCREPANCIA"] { background: #f7e4e1; color: #7a291d; }
+              .inv-review-form { display: grid; gap: .75rem; }
+              .inv-review-form label { display: grid; gap: .25rem; font-weight: 600; }
+              .inv-review-form :is(input, textarea) {
+                inline-size: 100%;
+                padding: .5rem;
+                border: 1px solid #a29a93;
+                border-radius: .375rem;
+                color: var(--batch-ink);
+                font: inherit;
+                font-weight: 400;
+              }
+              .inv-review-form textarea { resize: vertical; }
+              .inv-review-form [role="alert"] { margin: 0; color: #812a21; }
+              .inv-review-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; }
+              @media (prefers-reduced-motion: reduce) {
+                .inv-batch-dialog[open],
+                .inv-batch-dialog[data-closing],
+                .inv-batch-dialog-body [role="status"].is-loading::before { animation: none; }
+              }
+              :is(.inv-review-controls label, label.inv-inset-label) {
+                display: flex;
+                flex-direction: column;
+                gap: 0;
+                border: 1px solid var(--inv-strong-line);
+                border-radius: var(--inv-radius);
+                background: var(--inv-surface);
+                color: var(--inv-secondary);
+              }
+              :is(.inv-review-controls label, label.inv-inset-label) > span {
+                padding: .3rem .65rem 0;
+                font-size: .72rem;
+                font-weight: 500;
+              }
+              :is(.inv-review-controls label, label.inv-inset-label) > :is(select, input) {
+                width: 100%;
+                min-height: 1.65rem;
+                padding: 0 .55rem .2rem;
+                border: 0;
+                border-radius: 0 0 var(--inv-radius) var(--inv-radius);
+                background: transparent;
+                color: var(--inv-ink);
+                font: inherit;
+                font-size: .94rem;
+                font-weight: 450;
+              }
+              :is(.inv-review-controls label, label.inv-inset-label) > :is(select, input):focus {
+                outline: none !important;
+              }
+              :is(.inv-review-controls label, label.inv-inset-label):focus-within > span {
+                text-decoration: underline;
+                text-underline-offset: .18em;
+              }
+            </style>
+            <template id="inv-fields-template">
+              <dialog id="inv-fields-dialog" class="inv-batch-dialog" aria-labelledby="inv-fields-heading">
+                <header class="inv-batch-dialog-header">
+                  <h2 id="inv-fields-heading">Extracted fields</h2>
+                  <button class="inv-batch-icon" type="button" data-dialog-close autofocus aria-label="Close extracted fields"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+                </header>
+                <div class="inv-batch-dialog-body">
+                  <p data-field-message role="status"></p>
+                  <div class="inv-fields-scroll inv-scroll-frame" tabindex="0" role="region" aria-label="Extracted fields" hidden>
+                    <table class="inv-fields-table">
+                      <thead><tr><th scope="col">#</th><th scope="col">Field</th><th scope="col">Current value</th><th scope="col">Page</th><th scope="col">Method</th><th scope="col">Evidence</th><th scope="col">Status</th><th scope="col" data-review-column>Actions</th></tr></thead>
+                      <tbody></tbody>
+                    </table>
+                  </div>
+                  <template><button class="inv-batch-icon" type="button" aria-haspopup="dialog" title="Review"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L9.37 16.633a2 2 0 0 1-.845.505l-3.01.88a.5.5 0 0 1-.62-.62l.88-3.01a2 2 0 0 1 .506-.844z"/><path d="m15 5 3 3"/></svg></button></template>
+                </div>
+              </dialog>
+            </template>
+            <script>
+              window.invoiceTableScroll = function (frame) {
+                if (!frame) return;
+                frame.classList.add("inv-scroll-frame");
+                const header = frame.querySelector("thead");
+                if (header) frame.style.setProperty("--inv-scroll-header", `${header.offsetHeight}px`);
+              };
+
+              window.invoiceScrollSpace = function (region, content) {
+                const page = region.closest(".t-Body-contentInner") || region;
+                const main = region.closest(".t-Body-main");
+                const footer = document.getElementById("t_Footer");
+                const px = (node, property) => node ? parseFloat(getComputedStyle(node)[property]) || 0 : 0;
+                const footerTop = footer && getComputedStyle(footer).position === "fixed"
+                  ? footer.getBoundingClientRect().top : window.innerHeight;
+                const viewportEnd = Math.min(footerTop, window.innerHeight - px(main, "paddingBlockEnd"));
+                const box = content.getBoundingClientRect();
+                const below = region.getBoundingClientRect().bottom - box.bottom;
+                return Math.floor(viewportEnd - box.top - window.scrollY - below - px(page, "paddingBlockEnd") - px(region, "marginBlockEnd"));
+              };
+
+              window.invoiceFieldsDialog = function ({load, review, canReview = () => true, dismiss}) {
+                const content = document.getElementById("inv-fields-template").content.cloneNode(true);
+                const fields = content.firstElementChild;
+                const heading = fields.querySelector("h2");
+                const rows = fields.querySelector("tbody");
+                const status = fields.querySelector("[data-field-message]");
+                const scroll = fields.querySelector(".inv-fields-scroll");
+                fields.querySelector("[data-review-column]").hidden = !review;
+                let id, loadVersion = 0;
+                document.body.append(content);
+
+                function close() {
+                  if (!fields.open || fields.dataset.closing) return;
+                  fields.dataset.closing = "true";
+                  const animation = fields.getAnimations().find(item => item.animationName === "inv-dialog-exit");
+                  const finish = () => {
+                    fields.close();
+                    delete fields.dataset.closing;
+                  };
+                  if (animation) animation.finished.then(finish, finish);
+                  else finish();
+                }
+                fields.querySelector("[data-dialog-close]").addEventListener("click", close);
+                fields.addEventListener("cancel", event => {
+                  event.preventDefault();
+                  close();
+                });
+                if (dismiss) fields.addEventListener("close", dismiss);
+
+                const statusNames = { DISCREPANCIA: "Discrepancy", REVISAR: "Needs review", APROBADO: "Approved", LEIDO: "Read", ABSENT: "Not found" };
+                const methodNames = { native: "Native", ocr: "OCR", genai: "Generative AI" };
+
+                function appendField(field, index) {
+                  const row = rows.insertRow();
+                  row.insertCell().textContent = index + 1;
+                  const label = document.createElement("th");
+                  label.scope = "row";
+                  label.textContent = field.LABEL;
+                  row.append(label);
+                  for (const content of [field.EFFECTIVE_VALUE, field.PAGE_NO, methodNames[field.METHOD] ?? field.METHOD, field.EVIDENCE]) {
+                    row.insertCell().textContent = content ?? "—";
+                  }
+                  const badge = document.createElement("span");
+                  badge.className = "inv-batch-state";
+                  badge.dataset.state = field.REVIEW_STATE;
+                  badge.textContent = statusNames[field.REVIEW_STATE] ?? field.REVIEW_STATE;
+                  row.insertCell().append(badge);
+                  if (!review) return;
+                  const actions = row.insertCell();
+                  if (!canReview(field)) return;
+                  const action = fields.querySelector("template").content.firstElementChild.cloneNode(true);
+                  action.dataset.result = field.RESULT_ID ?? field.FIELD_KEY;
+                  action.setAttribute("aria-label", "Review " + field.LABEL);
+                  action.addEventListener("click", () => review(field, id));
+                  actions.append(action);
+                }
+
+                async function reload(focusResult, announcement = "") {
+                  const version = ++loadVersion;
+                  rows.replaceChildren();
+                  status.textContent = "Loading extracted fields…";
+                  status.classList.add("is-loading");
+                  scroll.hidden = true;
+                  scroll.setAttribute("aria-busy", "true");
+                  try {
+                    const data = await load(id);
+                    if (version !== loadVersion || !fields.open || fields.dataset.closing) return;
+                    if (data.filename) heading.textContent = data.filename;
+                    status.textContent = data.items?.length ? announcement : "No extracted fields for this document.";
+                    data.items?.forEach(appendField);
+                    scroll.hidden = !data.items?.length;
+                    if (!scroll.hidden) invoiceTableScroll(scroll);
+                    if (focusResult) {
+                      const action = [...rows.querySelectorAll('[data-result]')].find(button => button.dataset.result === String(focusResult));
+                      (action || fields.querySelector("[data-dialog-close]")).focus({preventScroll: true});
+                    }
+                  } catch {
+                    if (version === loadVersion && fields.open) {
+                      status.textContent = "The fields could not be loaded. Close this dialog and try again.";
+                    }
+                  } finally {
+                    if (version === loadVersion) {
+                      status.classList.remove("is-loading");
+                      scroll.setAttribute("aria-busy", "false");
+                    }
+                  }
+                }
+
+                return {
+                  open(test, title = "Extracted fields") {
+                    id = test;
+                    heading.textContent = title;
+                    fields.showModal();
+                    reload();
+                  },
+                  reload,
+                };
+              };
+            </script>
+            <div class="inv-credits">
+              <span>Made with <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/></svg> at AI Cloud Tech Next</span>
+              <i class="inv-credits-divider" aria-hidden="true"></i>
+              <span>Developed by <a href="https://www.linkedin.com/in/jgangini/" rel="noopener noreferrer" target="_blank">Joel Gangini</a></span>
+            </div>
+            ```
+        }
+        layout {
+            sequence: 10
+            slot: footer
+        }
+        appearance {
+            template: @/blank-with-attributes
+        }
+    )
 )
 

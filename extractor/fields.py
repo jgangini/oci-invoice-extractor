@@ -4,11 +4,13 @@ import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
 
-from .ocr_layout import INVOICE_TITLE, layout_candidates
+from .ocr_layout import INVOICE_TITLE, layout_candidates, nearby_values
 
 AMOUNT = r"\d+(?:\.\d{3})*(?:,\d{1,2})?"
 OCR_TOTAL = re.compile(rf"TOTAL\s*((?:COP|USD|\$)\s*{AMOUNT})", re.I)
 OCR_TOTAL_DAMAGED = re.compile(r"TOTA[L1]\s*S\s*(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?)", re.I)
+LABEL_DELIMITER = re.compile(r"\s*[:#=]\s*")
+LABEL_LINE = re.compile(r"^[^\W\d_][^:#=]{0,79}[:#=]")
 
 
 def fold(value):
@@ -39,90 +41,138 @@ def normalize(kind, value):
     raise ValueError("invalid_type")
 
 
+def provider_nits(header, normalized, cells):
+    """Accept an issuer NIT only under a distinct issuer and receiver header."""
+    if len(header) != 2 or not all(normalized):
+        return
+    roles = [value.split()[0] for value in normalized]
+    for col, role in enumerate(roles):
+        if role not in ("prestador", "emisor") or roles[1 - col] not in ("pagador", "receptor", "adquirente"):
+            continue
+        for row in cells:
+            if len(row) != 2:
+                break
+            nit = re.fullmatch(r"NIT\s*[:#]?\s+([0-9][\d.-]*(?:-[\dA-Za-z])?)", row[col], re.I)
+            if nit:
+                yield "nit del prestador", nit[1], f"{header[col]} / {row[col]}"
+
+
+def service_descriptions(rows):
+    for row in rows:
+        if len(row) != 5 or not row[0].isdigit() or not row[2].isdigit():
+            break
+        yield row[1]
+
+
 def table_candidates(rows):
     """Use column roles only when the header and complete rows agree."""
     for pos, row in enumerate(rows):
-        headers = [fold(s) for s in row]
-        if len(row) == 2:
-            for col, header in enumerate(headers):
-                if header.split()[0] not in ("prestador", "emisor"):
-                    continue
-                if headers[1 - col].split()[0] not in ("pagador", "receptor", "adquirente"):
-                    continue
-                for cells in rows[pos + 1: pos + 4]:
-                    if len(cells) != 2:
-                        break
-                    nit = re.fullmatch(r"NIT\s*[:#]?\s+([0-9][\d.-]*(?:-[\dA-Za-z])?)", cells[col], re.I)
-                    if nit:
-                        yield "nit del prestador", nit[1], f"{row[col]} / {cells[col]}"
+        headers = [fold(value) for value in row]
+        yield from provider_nits(row, headers, rows[pos + 1:pos + 4])
         if headers == ["codigo", "servicio", "cant.", "unitario", "total"]:
-            services = []
-            for cells in rows[pos + 1:]:
-                if len(cells) != 5 or not cells[0].isdigit() or not cells[2].isdigit():
-                    break
-                services.append(cells[1])
+            services = list(service_descriptions(rows[pos + 1:]))
             if services:
                 yield "descripcion de servicios", "; ".join(services), f"{row[1]} / {services[0]}"
 
 
 def label_key(value, method):
-    folded = fold(value)
-    return folded.replace(" ", "") if method == "ocr" else folded
+    words = fold(value.rstrip().rstrip(":#=").strip()).split()
+    return ("" if method == "ocr" else " ").join(words)
 
 
-def candidates(pages, field):
-    labels = {fold(s) for s in field["labels"]}
-    for number, method, cells, structured in pages:
+def next_cells(rows, row_index, column, is_boundary):
+    row = rows[row_index]
+    if column + 1 < len(row):
+        yield row[column + 1]
+    if row_index + 1 < len(rows):
+        below = rows[row_index + 1]
+        if len(below) == len(row) and all(is_boundary(s) for s in row):
+            yield below[column]
+
+
+def credible_neighbors(neighbors, value_type, is_boundary):
+    invalid = None
+    matched = False
+    for value, evidence, box in neighbors:
+        if not value or len(value) > 2000 or is_boundary(value):
+            continue
+        try:
+            normalize(value_type, value)
+        except (ValueError, InvalidOperation):
+            if invalid is None:
+                invalid = value, evidence, box
+        else:
+            matched = True
+            yield value, evidence, box
+    if not matched and invalid:
+        yield invalid
+
+
+def candidates(pages, field, known_labels):
+    value_type = field.get("format", field["type"])
+    for number, method, rows, structured, geometry in pages:
+        key = lambda value: label_key(value, method)
+        keys = {key(s) for s in field["labels"]}
+        boundaries = {key(s) for s in known_labels}
+
+        def is_boundary(value):
+            return key(value) in boundaries or LABEL_LINE.match(value) is not None
+
         for label, value, evidence, box in structured:
-            if label in labels and len(value) <= 2000:
+            if key(label) in keys and len(value) <= 2000:
                 yield value, number, method, evidence[:250], box
-        keys = {label_key(s, method) for s in field["labels"]}
-        for idx, (line, key, prefix, inline) in enumerate(cells):
-            if method == "ocr" and key == label_key(INVOICE_TITLE, method):
-                continue
-            if method == "ocr" and field["type"] == "currency" and keys & {"total", "total:"}:
-                total = OCR_TOTAL.fullmatch(line) or OCR_TOTAL_DAMAGED.fullmatch(line)
-                if total:
-                    yield total[1], number, method, line[:250], None
+        if geometry is not None:
+            for adjacent in nearby_values(
+                geometry, lambda text: key(text) in keys and key(text) != key(INVOICE_TITLE), fold
+            ):
+                for value, evidence, box in credible_neighbors(
+                    ((value, value, box) for value, box in adjacent), value_type, is_boundary
+                ):
+                    yield value, number, method, evidence[:250], box
+        for index, row in enumerate(rows):
+            for column, line in enumerate(row):
+                line_key = key(line)
+                if method == "ocr" and line_key == key(INVOICE_TITLE):
                     continue
-                if key == "total":
+                if method == "ocr" and field["type"] == "currency" and "total" in keys:
+                    total = OCR_TOTAL.fullmatch(line) or OCR_TOTAL_DAMAGED.fullmatch(line)
+                    if total:
+                        yield total[1], number, method, line[:250], None
+                        continue
+                    if line_key == "total" and not line.endswith(":"):
+                        continue
+                parts = LABEL_DELIMITER.split(line, maxsplit=1)
+                if len(parts) == 2 and parts[1] and key(parts[0]) in keys:
+                    if len(parts[1]) <= 2000 and not is_boundary(parts[1]):
+                        yield parts[1], number, method, line[:250], None
                     continue
-            if key in keys or (key.endswith(":") and key[:-1].strip() in keys):
-                if idx + 1 >= len(cells):
-                    continue
-                value = cells[idx + 1][0]
-                if re.match(r"^[^:#=]{1,80}[:#=]", value):
-                    continue
-            elif prefix in keys or (prefix + ":") in keys and ":" in line:
-                value = inline
-            else:
-                continue
-            if value and len(value) <= 2000:
-                yield value, number, method, line[:250], None
+                if line_key in keys and geometry is None:
+                    adjacent = next_cells(rows, index, column, is_boundary)
+                    for value, evidence, box in credible_neighbors(
+                        ((value, line, None) for value in adjacent), value_type, is_boundary
+                    ):
+                        yield value, number, method, evidence[:250], box
 
 
 def page_lines(number, method, text, ocr_page=None):
-    rows = [[cell.strip() for cell in row.split("\t") if cell.strip()]
-            for row in text.splitlines() if row.strip()]
-    cells = []
-    for row in rows:
-        for cell in row:
-            parts = re.split(r"\s*[:#=]\s*", cell, maxsplit=1)
-            prefix, value = (label_key(parts[0], method), parts[1]) if len(parts) == 2 else ("", "")
-            cells.append((cell, label_key(cell, method), prefix, value))
-    structured = [(label, value, evidence, None) for label, value, evidence in table_candidates(rows)]
+    rows = [[cell.strip() for cell in row.split("\t")] if row.strip() else []
+            for row in text.splitlines()]
+    structured = [(label, value, evidence, None)
+                  for label, value, evidence in table_candidates([row for row in rows if row])]
     if ocr_page is not None:
         structured.extend(layout_candidates(ocr_page, fold))
-    return number, method, cells, structured
+    return number, method, rows, structured, ocr_page
 
 
 def extract(pages, template, ocr_pages=None):
     lines = [page_lines(n, method, text, ocr_pages.get(n) if ocr_pages is not None else None)
              for n, method, text in pages]
+    known_labels = {label for field in template["fields"] for label in field["labels"]}
+    known_labels.update(field["label"] for field in template["fields"] if field.get("label"))
     results = []
     for field in template["fields"]:
         found = {}
-        for value, number, method, evidence, box in candidates(lines, field):
+        for value, number, method, evidence, box in candidates(lines, field, known_labels):
             found.setdefault(value, (number, method, evidence, box))
         result = {"key": field["key"], "status": "absent"}
         if len(found) > 1:

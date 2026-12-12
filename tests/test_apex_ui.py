@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -18,19 +19,448 @@ BROWSER = shutil.which("chromium") or shutil.which("google-chrome") or next(
      for p in [Path(os.environ[var]) / "Microsoft/Edge/Application/msedge.exe"] if p.is_file()), None)
 
 
+def global_markup():
+    page = (APP / "pages/p00000-global-page.apx").read_text(encoding="utf8")
+    return re.search(r"```html\n(.*?)\n\s*```", page, re.S)[1]
+
+
+class ProcessingHistoryTest(unittest.TestCase):
+    def test_history_preserves_pdf_owner_and_keeps_durable_originals_after_24_hours(self):
+        page = (APP / "pages/p00001-lotes.apx").read_text(encoding="utf8")
+        query = page.split("```sql\n", 1)[1].split("```", 1)[0].strip()
+        query = query.replace(
+            "apex_page.get_url(p_page => 2, p_clear_cache => '2', p_items => 'P2_BATCH', p_values => to_char(batch_id))",
+            "batch_url(batch_id)",
+        ).replace(
+            "apex_page.get_url(p_page => 8, p_request => 'DOWNLOAD', p_items => 'P8_TEST_ID', p_values => pdf_id)",
+            "pdf_url(pdf_id)",
+        ).replace(
+            "apex_page.get_url(p_page => 8, p_request => 'DOWNLOAD_ZIP', p_items => 'P8_BATCH_ID', p_values => to_char(batch_id))",
+            "zip_url(batch_id)",
+        ).replace("inv_data.inv_ui.permitted('ADMIN')", "is_admin()")
+        views = (ROOT / "database/uploads.sql").read_text(encoding="utf8")
+        pdf_view = views.split("create or replace view inv_v_tests as\n", 1)[1].split("\n/", 1)[0]
+        pdf_view = (pdf_view.replace("inv_ui.permitted('REVIEW')", "permitted()")
+                    .replace("systimestamp-interval '10' minute", "'2026-12-11 11:50:00'")
+                    .replace("systimestamp-interval '1' day", "'2026-12-10 12:00:00'"))
+        pdf_view = re.sub(r"json_table\(p\.result_json,.*?\)\) j", "json_each(p.result_json) j", pdf_view, flags=re.S)
+        for column, key in (("field_key", "key"), ("method", "method"), ("status", "status")):
+            pdf_view = pdf_view.replace(f"j.{column}", f"json_extract(j.value, '$.{key}')")
+
+        with sqlite3.connect(":memory:") as db:
+            actor = "Alice"
+            allowed = True
+            admin = True
+            db.create_function("sys_context", 2, lambda *_: actor)
+            db.create_function("permitted", 0, lambda: int(allowed))
+            db.create_function("is_admin", 0, lambda: int(admin))
+            db.create_function("to_char", 1, lambda value: str(value) if value is not None else None)
+            db.create_function("initcap", 1, str.title)
+            db.create_function("instr", 3, lambda value, token, _: value.rfind(token) + 1)
+            db.create_function("batch_url", 1, lambda batch_id: f"batch:{batch_id}")
+            db.create_function("pdf_url", 1, lambda pdf_id: f"pdf:{pdf_id}")
+            db.create_function("zip_url", 1, lambda batch_id: f"zip:{batch_id}")
+            db.executescript("""
+                create table apex_collections(collection_name, seq_id, c001, blob001);
+                insert into apex_collections values ('INV_UI_TEST', 1, 'f', x'25504446');
+                attach ':memory:' as inv_data;
+                create table inv_data.inv_batch(batch_id, object_key, target_key, version_id, state, processed_docs, expected_docs, created_at);
+                create table inv_data.inv_pdf_test(test_id, version_id, filename, state, stage, created_at, updated_at, error_code, actor, file_data, object_key, object_etag);
+                create table inv_data.inv_template(version_id, name);
+                create table inv_data.inv_field(version_id, field_key);
+                create table inv_data.inv_direct_review(test_id, field_key);
+                insert into inv_data.inv_field values(1, 'qa_ref');
+                create view inv_data.inv_v_batches as
+                    select b.*, t.name as template_name from inv_batch b
+                      join inv_template t on t.version_id = b.version_id where permitted()=1;
+                insert into inv_data.inv_template values (1, 'Invoice Catalog'), (2, 'Archived Billing');
+                insert into inv_data.inv_batch values
+                    (8, 'source/invoices.zip', 'FACTURAS', 2, 'DONE', 4, 4, '2026-12-11 11:00:00');
+                insert into inv_data.inv_pdf_test values
+                    ('a',1,'invoice.pdf','DONE','DONE','2026-12-11 11:46:00','2026-12-11 11:49:00',NULL,'ALICE',x'25504446',NULL,NULL),
+                    ('b',1,'other-user.pdf','DONE','DONE','2026-12-11 11:47:00','2026-12-11 11:49:00',NULL,'BOB',x'25504446',NULL,NULL),
+                    ('c',1,'expired.pdf','DONE','DONE','2026-12-10 11:59:00','2026-12-10 12:00:00',NULL,'ALICE',x'25504446',NULL,NULL),
+                    ('d',1,'timeout.pdf','RUNNING','RUNNING','2026-12-11 11:35:00','2026-12-11 11:40:00',NULL,'ALICE',x'25504446',NULL,NULL),
+                    ('e',1,'removed.pdf','DONE','DONE','2026-12-11 11:34:00','2026-12-11 11:38:00',NULL,'ALICE',NULL,NULL,NULL),
+                    ('f',1,'session.pdf','DONE','DONE','2026-12-11 11:33:00','2026-12-11 11:37:00',NULL,'ALICE',NULL,NULL,NULL),
+                    ('g',1,'persistent.pdf','DONE','DONE','2026-12-01 12:00:00','2026-12-01 12:10:00',NULL,'ALICE',NULL,
+                     'source/persistent.pdf/receipt/original/persistent.pdf','etag-1');
+                alter table inv_data.inv_pdf_test add result_json text;
+                alter table inv_data.inv_pdf_test add history_hidden_at text;
+                alter table inv_data.inv_batch add history_hidden_at text;
+                update inv_data.inv_pdf_test set result_json='[{"key":"qa_ref","method":"genai"}]' where test_id='f';
+            """)
+            db.execute("create view inv_data.inv_v_tests as " + pdf_view)
+            def history(search=None, status=None):
+                return db.execute(query, {"P1_SEARCH": search, "P1_STATUS": status}).fetchall()
+
+            self.assertEqual([row[:12] for row in history()], [
+                ("invoice.pdf", "Direct", "Complete", "1 / 1", "Invoice Catalog", "2026-12-11 11:46:00", "DONE", 1, 1,
+                 None, "pdf:a", "invoice.pdf"),
+                ("timeout.pdf", "Direct", "Error", "0 / 1", "Invoice Catalog", "2026-12-11 11:35:00", "ERROR", 2, 1,
+                 None, None, "timeout.pdf"),
+                ("removed.pdf", "Direct", "Complete", "1 / 1", "Invoice Catalog", "2026-12-11 11:34:00", "DONE", 3, 1,
+                 None, None, "removed.pdf"),
+                ("session.pdf", "Direct", "Needs review", "1 / 1", "Invoice Catalog", "2026-12-11 11:33:00", "REVIEW", 4, 1,
+                 None, "pdf:f", "session.pdf"),
+                ("source/invoices.zip", "Batch", "Complete", "4 / 4", "Archived Billing", "2026-12-11 11:00:00", "DONE", 5, 1,
+                 "batch:8", "zip:8", "invoices.zip"),
+                ("expired.pdf", "Direct", "Complete", "1 / 1", "Invoice Catalog", "2026-12-10 11:59:00", "DONE", 6, 1,
+                 None, None, "expired.pdf"),
+                ("source/persistent.pdf/receipt/original/persistent.pdf", "Direct", "Complete", "1 / 1", "Invoice Catalog",
+                 "2026-12-01 12:00:00", "DONE", 7, 1, None, "pdf:g", "persistent.pdf"),
+            ])
+            self.assertEqual([row[-1] for row in history()], ["a", None, "e", "f", None, "c", "g"])
+            self.assertEqual([row[0] for row in history("  billing  ", "DONE")], ["source/invoices.zip"])
+            self.assertEqual([row[0] for row in history("error", "ERROR")], ["timeout.pdf"])
+            self.assertEqual([row[0] for row in history("session", "REVIEW")], ["session.pdf"])
+            self.assertEqual([row[0] for row in history("source/persistent.pdf", "DONE")],
+                             ["source/persistent.pdf/receipt/original/persistent.pdf"])
+            self.assertEqual(history("billing", "ERROR"), [])
+            self.assertEqual(history("%"), [])
+            for field_status in ("ambiguous", "invalid"):
+                db.execute("update inv_data.inv_pdf_test set result_json=? where test_id='e'",
+                           (json.dumps([{"key": "qa_ref", "status": field_status, "method": "native"}]),))
+                self.assertEqual(history("removed.pdf", "REVIEW")[0][2], "Needs review")
+            db.execute("insert into inv_data.inv_direct_review values ('f', 'qa_ref')")
+            self.assertEqual(history("session.pdf", "DONE")[0][2], "Complete")
+            self.assertEqual(history("billing", "DONE")[0][-2], "Batch:8")
+            self.assertEqual(history("invoice.pdf", "DONE")[0][-2], "Direct:a")
+            admin = False
+            self.assertTrue(all(row[-2] is None for row in history()))
+            db.execute("update inv_data.inv_pdf_test set history_hidden_at='2026-12-12' where test_id='a'")
+            self.assertEqual(history("invoice.pdf", "DONE"), [])
+            self.assertEqual(db.execute("select file_data from inv_data.inv_pdf_test where test_id='a'").fetchone()[0], b"%PDF")
+            actor = "Bob"
+            self.assertEqual([row[0] for row in history()], ["other-user.pdf", "source/invoices.zip"])
+            self.assertEqual(history("persistent.pdf"), [])
+            allowed = False
+            self.assertEqual(history(), [])
+
+    @unittest.skipUnless(BROWSER, "A local Chromium browser is required for the history layout test")
+    def test_history_scrolls_only_rows_and_marks_literal_matches(self):
+        page = (APP / "pages/p00001-lotes.apx").read_text(encoding="utf8")
+        css = re.search(r"```css\n(.*?)\n\s*```", page, re.S)[1]
+        script = re.search(r"```javascript\n(.*?)\n\s*```", page, re.S)[1]
+        toolbar = re.search(r"```html\n(.*?)\n\s*```", page, re.S)[1]
+        fixture = """
+        <style>
+          body { margin: 0; font: 16px sans-serif; }
+          .t-Body-contentInner { padding: 16px; }
+          .t-Body-main { padding-block-end: 44px; }
+          .inv-processing-history { margin-bottom: 16px; padding: 16px; }
+          #t_Footer { position: fixed; inset: auto 0 0; height: 40px; }
+        </style>
+        <div class="t-Body-main"><main class="t-Body-contentInner">
+        """ + toolbar + """
+        <section id="R6405577465332370" class="inv-processing-history">
+          <div class="t-Region-header"><h2>Executions</h2><div class="t-Region-headerItems--buttons"></div></div>
+          <div class="t-Report-wrap">
+            <div class="t-Report-tableWrap">
+              <table class="t-Report-report">
+                <thead><tr><th id="FILE_NAME">File</th><th id="TEMPLATE_NAME">Template</th><th>Actions</th></tr></thead>
+                <tbody><tr><td headers="FILE_NAME"><span class="inv-history-path"
+                  data-path="source/Group[1]/invoice&lt;draft&gt;.pdf">source/Group[1]/invoice&lt;draft&gt;.pdf</span></td>
+                  <td headers="TEMPLATE_NAME">Billing</td><td><button class="inv-history-action" type="button" data-direct-test="abcdef" data-filename="demo.pdf">Open</button>
+                  <button type="button" data-delete-execution="Direct:abcdef" data-filename="demo.pdf">Delete</button></td></tr></tbody>
+              </table>
+            </div>
+            <table class="t-Report-pagination"><tbody><tr><td>1 - 20</td></tr></tbody></table>
+          </div>
+        </section></main></div><footer id="t_Footer">Footer</footer>
+        """
+        setup = """
+        const report = document.querySelector(".inv-processing-history");
+        const scroller = report.querySelector(".t-Report-tableWrap");
+        const pagination = report.querySelector(".t-Report-pagination");
+        const heading = report.querySelector("#TEMPLATE_NAME");
+        const file = report.querySelector(".inv-history-path");
+        const values = { P1_SEARCH:"", P1_STATUS:"" };
+        let refreshes = 0, removals = [], fieldLoads = [], decisions = [];
+        const extracted = [
+          {FIELD_KEY: "reference", LABEL: "Reference", EFFECTIVE_VALUE: "QA-1", METHOD: "genai", REVIEW_STATE: "REVISAR", CAN_APPROVE: 1},
+          {FIELD_KEY: "total", LABEL: "Total", EFFECTIVE_VALUE: "QA-2", METHOD: "genai", REVIEW_STATE: "REVISAR", CAN_APPROVE: 1},
+          {FIELD_KEY: "date", LABEL: "Date", EFFECTIVE_VALUE: "2026-12-11", METHOD: "native", REVIEW_STATE: "LEIDO", CAN_APPROVE: 0},
+        ];
+        const apex = {
+          item: id => ({ getValue: () => values[id], setValue: value => values[id] = value }),
+          region: id => id === report.id ? {
+            refresh: () => { refreshes++; report.dispatchEvent(new Event("apexafterrefresh")); }
+          } : null,
+          jQuery: element => ({ on: (event, handler) => element.addEventListener(event, handler) }),
+          server: { process: async (name, args) => {
+            if (name === "LOAD_DIRECT_FIELDS") {
+              fieldLoads.push(args.x01);
+              return {filename: "demo.pdf", items: extracted};
+            }
+            if (name === "SAVE_DIRECT_REVIEW") {
+              decisions.push(args);
+              const field = extracted.find(item => item.FIELD_KEY === args.x02);
+              if (args.x03 === "CORRECT") field.EFFECTIVE_VALUE = args.x04;
+              field.REVIEW_STATE = "APROBADO";
+              return {code: "saved"};
+            }
+            removals.push([name, args]); return {removed: true};
+          } },
+          message: {showPageSuccess() {}},
+        };
+        """
+        checks = r"""
+        (async () => { try {
+          const check = (passed, description) => { if (!passed) throw Error(description); };
+          const controls = report.querySelector(".t-Region-headerItems--buttons [role=search]");
+          const searchButton = controls.querySelector("#inv-execution-apply");
+          const clear = controls.querySelector("#inv-execution-clear");
+          check(searchButton.classList.contains("t-Button--hot") && searchButton.querySelector("svg") &&
+                searchButton.previousElementSibling === clear && clear.previousElementSibling.id === "inv-execution-search" &&
+                searchButton.parentElement.previousElementSibling.id === "inv-execution-status",
+                "status appears before the search input and the icon-only native hot action");
+          check(scroller.scrollHeight === scroller.clientHeight, "one row should fit without vertical overflow");
+          check(file.textContent === "source/\nGroup[1]/\ninvoice<draft>.pdf", "preserve the path with breaks after slashes");
+          check(getComputedStyle(report.querySelector(".inv-history-action")).color === "rgb(41, 39, 36)", "dark gray actions");
+          const tbody = report.querySelector("tbody");
+          for (let i = 0; i < 25; i++) tbody.append(tbody.firstElementChild.cloneNode(true));
+          check(scroller.scrollHeight > scroller.clientHeight, "many rows should scroll");
+          const trackStart = getComputedStyle(scroller, "::-webkit-scrollbar-track").marginTop;
+          check(Math.abs(parseFloat(trackStart) - heading.getBoundingClientRect().height) <= 1,
+            "vertical scroll track starts below the header: " + trackStart);
+          check(getComputedStyle(scroller).borderBlockEndWidth === "1px", "visible division at bottom of table");
+          scroller.style.inlineSize = "620px";
+          scroller.scrollLeft = 100;
+          check(scroller.scrollWidth > scroller.clientWidth && scroller.scrollLeft === 100,
+            "horizontal scroll when the columns exceed the table width");
+          scroller.style.removeProperty("inline-size");
+          check(document.scrollingElement.scrollHeight === innerHeight, "the fixed footer must not cause document overflow");
+          const headerTop = heading.getBoundingClientRect().top;
+          const paginationTop = pagination.getBoundingClientRect().top;
+          scroller.scrollTop = 150;
+          check(scroller.scrollTop === 150 && heading.getBoundingClientRect().top === headerTop, "sticky column heading");
+          check(pagination.getBoundingClientRect().top === paginationTop &&
+            pagination.getBoundingClientRect().bottom < document.querySelector("footer").getBoundingClientRect().top,
+            "pagination is outside the rows and above the footer");
+          document.querySelector("#inv-execution-search").value = "Group[1]/";
+          document.querySelector("#inv-execution-search").dispatchEvent(new Event("input"));
+          check(!clear.hidden && clear.querySelector("svg"), "clear button appears while typing");
+          document.querySelector("#inv-execution-apply").click();
+          check(refreshes === 1 && values.P1_SEARCH === "Group[1]/", "search updates the report");
+          const match = file.querySelector("mark");
+          check(match?.textContent === "Group[1]/\n" && getComputedStyle(match).backgroundColor === "rgb(255, 226, 107)",
+            "literal matches appear on yellow");
+          check(!file.querySelector("draft"), "path names are plain text");
+          const status = document.querySelector("#inv-execution-status");
+          status.value = "DONE";
+          status.dispatchEvent(new Event("change"));
+          check(refreshes === 2 && values.P1_STATUS === "DONE", "status change updates the report");
+          const search = document.querySelector("#inv-execution-search");
+          search.value = "Billing";
+          search.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", cancelable:true}));
+          check(refreshes === 3 && report.querySelector("td[headers='TEMPLATE_NAME'] mark")?.textContent === "Billing",
+            "Enter submits the search and matches the template");
+          search.focus();
+          const searchStyle = getComputedStyle(search);
+          check(searchStyle.outlineStyle === "none" || (searchStyle.outlineOffset === "-2px" &&
+            searchStyle.outlineColor === "rgb(138, 117, 100)"), "search has no outside focus ring");
+          status.focus();
+          check(getComputedStyle(status).outlineOffset === "-2px" || getComputedStyle(status).outlineStyle === "none",
+            "status has no outside focus ring");
+          const url = location.href;
+          const viewport = scroller.getBoundingClientRect();
+          const eye = [...report.querySelectorAll("[data-direct-test]")].find(button => {
+            const box = button.getBoundingClientRect();
+            return box.top > viewport.top + 50 && box.bottom < viewport.bottom;
+          });
+          eye.focus({preventScroll: true});
+          eye.click();
+          await Promise.resolve();
+          const detail = document.getElementById("inv-fields-dialog");
+          check(detail.open && detail.textContent.includes("QA-1") && detail.textContent.includes("Needs review") &&
+            fieldLoads.join() === "abcdef", "Direct fields load inside Executions");
+          detail.querySelector("[data-dialog-close]").click();
+          check(!detail.open && document.activeElement === eye && location.href === url && search.value === "Billing" &&
+            status.value === "DONE" && scroller.scrollTop === 150, "closing returns focus and preserves filtered history");
+          await new Promise(resolve => setTimeout(resolve, 0));
+          eye.click();
+          await Promise.resolve();
+          const actions = () => [...detail.querySelectorAll("tbody button")];
+          check(actions().length === 2 && !detail.querySelector('[aria-label="Review Date"]'), "review is available only for pending fields");
+          actions()[0].click();
+          const review = document.querySelector("#inv-direct-review");
+          check(review.open && review.querySelector("[data-suggestion]").textContent === "QA-1", "approval shows the exact suggestion");
+          review.querySelector("[data-approve]").click();
+          for (let i = 0; i < 3; i++) await Promise.resolve();
+          check(!review.open && actions().length === 1 && decisions[0].x03 === "APPROVE" && decisions[0].x04 === "" &&
+            detail.textContent.includes("Approved"), "approve sends a decision and reloads the field");
+          actions()[0].click();
+          review.querySelector("[data-correct]").click();
+          const correction = review.querySelector("form");
+          check(!correction.hidden && correction.elements.value.value === "QA-2", "correction starts with the suggested value");
+          correction.elements.value.value = "QA-CORRECTED";
+          correction.elements.reason.value = "Confirmed visually";
+          correction.requestSubmit();
+          check(correction.elements.value.readOnly && correction.elements.reason.readOnly, "changes are protected during the save");
+          for (let i = 0; i < 3; i++) await Promise.resolve();
+          check(!review.open && actions().length === 0 && decisions[1].x03 === "CORRECT" &&
+            decisions[1].x04 === "QA-CORRECTED" && decisions[1].x05 === "Confirmed visually" &&
+            detail.textContent.includes("QA-CORRECTED"), "correction is reflected in the open modal");
+          detail.querySelector("[data-dialog-close]").click();
+          await new Promise(resolve => detail.addEventListener("close", resolve, {once: true}));
+          check(refreshes === 4 && values.P1_SEARCH === "Billing" && values.P1_STATUS === "DONE", "completion refreshes the existing filters");
+          clear.click();
+          check(refreshes === 5 && values.P1_SEARCH === "" && search.value === "" && values.P1_STATUS === "DONE" &&
+            !report.querySelector("mark") && clear.hidden && document.activeElement === search,
+            "clearing search removes highlights, preserves status and returns focus");
+          const removal = document.querySelector("#inv-delete-execution");
+          const deleteButton = report.querySelector("[data-delete-execution]");
+          deleteButton.click();
+          check(removal.open && removal.querySelector("[data-delete-name]").textContent === "demo.pdf" &&
+            removal.querySelector("[data-confirm-delete]").textContent === "Delete", "confirm the selected file with Delete");
+          removal.querySelector("[data-cancel-delete]").click();
+          check(!removal.open && !removals.length, "cancel does not remove the execution");
+          deleteButton.click();
+          removal.querySelector("[data-confirm-delete]").click();
+          await Promise.resolve();
+          check(!removal.open && refreshes === 6 && removals.length === 1 && removals[0][0] === "HIDE_EXECUTION" &&
+            removals[0][1].x01 === "Direct" && removals[0][1].x02 === "abcdef", "refresh after confirming explicit removal");
+          document.body.dataset.outcome = "pass";
+        } catch (e) {
+          document.body.dataset.outcome = e.message;
+        } })();
+        """
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "history.html"
+            path.write_text("<!doctype html><meta charset=utf-8><style>" + css + "</style><body>" +
+                            global_markup() + fixture + "<script>" + setup + script + checks + "</script>", encoding="utf8")
+            result = subprocess.run([BROWSER, "--headless", "--disable-gpu", "--disable-background-networking",
+                                     "--no-first-run", "--force-prefers-reduced-motion", "--window-size=1100,700", "--virtual-time-budget=1500",
+                                     "--user-data-dir=" + str(Path(temp) / "profile"), "--dump-dom", path.as_uri()],
+                                    capture_output=True, timeout=45, check=True)
+            outcome = re.search(rb'<body data-outcome="([^"]+)"', result.stdout)
+            self.assertEqual(outcome[1] if outcome else None, b"pass")
+
+
 @unittest.skipUnless(BROWSER, "A local Chromium browser is required for the APEX controls test")
 class ApexControlsTest(unittest.TestCase):
+    def test_inset_control_focus_uses_the_label_instead_of_an_inner_border(self):
+        harness = """
+        setTimeout(()=>{try {
+          const controls=document.querySelectorAll(".inv-review-controls select, .inv-inset-label input");
+          if (controls.length!==2) throw Error("fixture covers the preview selector and shared input");
+          for (const control of controls) {
+            const wrapper=control.closest("label"), label=wrapper.querySelector("span");
+            const border=getComputedStyle(wrapper).borderTopColor;
+            control.focus();
+            const style=getComputedStyle(control);
+            if (document.activeElement!==control || style.outlineStyle!=="none" || style.borderTopWidth!=="0px" ||
+                style.boxShadow!=="none" || getComputedStyle(wrapper).borderTopColor!==border ||
+                getComputedStyle(label).textDecorationLine!=="underline") {
+              throw Error(`${control.tagName} focused=${document.activeElement===control}, outline=${style.outlineStyle}, `+
+                `border=${style.borderTopWidth}, shadow=${style.boxShadow}, outer=${getComputedStyle(wrapper).borderTopColor}, `+
+                `expected outer=${border}, label=${getComputedStyle(label).textDecorationLine}`);
+            }
+            control.blur();
+            if (getComputedStyle(label).textDecorationLine!=="none") throw Error("the label only indicates active focus");
+          }
+          document.body.dataset.outcome="pass";
+        } catch (error) { document.body.dataset.outcome=error.message; }},20);
+        """
+        self.run_controls((), harness, """
+          <div class="inv-console">
+            <div class="inv-review-controls"><label><span>Overlay</span><select><option>Recognized text</option></select></label></div>
+            <label class="inv-inset-label"><span>Template name</span><input value="Billing"></label>
+          </div>
+        """)
+
+    def test_vision_settings_require_confirmation_to_enable_gemini(self):
+        source = (APP / "pages/p00010-settings.apx").read_text(encoding="utf8")
+        self.assertRegex(source, r"(?m)^\s*label: Save$")
+        script = re.search(r"```javascript\n(.*?)\n\s*```", source, re.S)[1]
+        setup = """
+        const proxy = "google.gemini-2.5-flash", hosted = "cohere.test-vision", other = "xai.test-vision";
+        let saved, success = 0;
+        window.apex = {server:{process:async (name, args) => {
+          if (name === "READ_VISION_SETTINGS") {
+            return {enabled:"N", model:proxy, models:[{id:proxy,access:"PROXY"},
+              {id:hosted,access:"HOSTED"},{id:other,access:"PROXY"}]};
+          }
+          saved=args;
+          return {saved:true};
+        }}, message:{showPageSuccess:() => success++}};
+        """
+        checks = """
+        setTimeout(async () => {
+          try {
+            const model=document.querySelector("#inv-vision-model");
+            const enabled=document.querySelector("#inv-vision-enabled");
+            const check=(condition, message)=>{if(!condition) throw Error(message);};
+            const save = document.querySelector(".inv-vision-save");
+            check(model.value===proxy && !enabled.disabled && !enabled.checked,"restore selectable Gemini preference");
+            check([...model.options].map(option=>option.textContent).join("|")===`Choose a model|${proxy}|${hosted}|${other}`,"model labels use model names only");
+            const dialog=document.querySelector(".inv-vision-settings dialog");
+            const label=model.closest("label");
+            check(label.querySelector("span").textContent==="Vision model" &&
+                getComputedStyle(label).borderTopStyle==="solid" && getComputedStyle(model).borderTopWidth==="0px",
+                "model uses the shared inset field label");
+            check(!document.querySelector(".inv-vision-settings").textContent.includes("OCI region"),"remove region and date");
+            const choose=value=>{model.value=value;model.dispatchEvent(new Event("change"));};
+            choose("");
+            enabled.click();
+            save.click();
+            check(!dialog.open && !saved && !enabled.disabled && enabled.checked,"require a model at Save, keeping the checkbox usable");
+            choose(other);
+            save.click();
+            check(!dialog.open && !saved && enabled.checked,"unsupported models cannot enable inference");
+            choose(proxy);
+            save.click();
+            check(dialog.open && dialog.textContent.includes("Google") && !saved,"confirm Google processing before saving");
+            dialog.querySelector("[data-cancel]").click();
+            check(!dialog.open && !saved && enabled.checked,"cancel leaves the choice unsaved");
+            save.click();
+            dialog.querySelector("[data-confirm]").click();
+            await new Promise(r => setTimeout(r, 0));
+            check(saved.x01==="Y" && saved.x02===proxy && saved.x03==="Y" && success===1,"save confirmation");
+            check(!document.querySelector("#inv-vision-status").textContent,"no regional notice when selecting the model");
+            enabled.click();
+            save.click();
+            check(dialog.open && success===1,"disabling fallback also requires confirmation");
+            dialog.querySelector("[data-confirm]").click();
+            await new Promise(r => setTimeout(r, 0));
+            check(saved.x01==="N" && saved.x02===proxy && saved.x03==="" && success===2,"save Gemini preference with inference off");
+            document.body.dataset.outcome="pass";
+          } catch(e) {document.body.dataset.outcome=e.message;}
+        }, 10);
+        """
+        self.run_controls(("00010",), setup + script + checks, '<button class="inv-vision-save">Save</button>')
+
     def test_template_round_trip_and_external_batch_pagination(self):
+        list_page = (APP / "pages/p00004-plantillas.apx").read_text(encoding="utf8")
+        self.assertRegex(list_page, r"(?s)button add_template.*?hot: true.*?redirectThisApp.*?page: 11")
+        self.assertRegex(list_page, r"(?s)button import_template.*?hot: true")
+        self.assertNotIn('id="inv-template-detail"', list_page)
+        editor_page = (APP / "pages/p00011-template-fields.apx").read_text(encoding="utf8")
+        editor_css = editor_page.split("```css", 1)[1].split("```", 1)[0]
+
         harness = """
         const check = (test, text) => { if (!test) throw Error(text); };
         const nextTick = () => new Promise(r => setTimeout(r, 10));
-        const editor = document.getElementById("invoice-editor");
+        const list = document.getElementById("invoice-editor");
+        const editor = document.getElementById("invoice-field-editor");
         const zip = document.getElementById("invoice-monitor");
         const dom = selector => document.querySelector(selector);
-        let saved, downloaded, selected, pages = [];
-        window.apex = {server:{process:async (name, data) => {
-          if (name === "ABRIR") return {definition:JSON.stringify({...catalog, version:3})};
-          if (name === "GUARDAR") { saved=JSON.parse(data.f01.join("")); return {id:1}; }
+        let saved, downloaded, redirected, selected, resolveSave, removed, pages = [];
+        const creates = [];
+        const templates = [{id:"1", name:catalog.name, prefix:"source/billing/", count:12, editUrl:"?p11_template=1&cs=fixture"}];
+        window.apex = {navigation:{redirect:url=>{redirected=url;}}, server:{process:async (name, data) => {
+          if (name === "ABRIR") {
+            if (data.x01 === "1") return {definition:JSON.stringify({...catalog, version:3})};
+            return {templates:removed ? [] : templates,createUrl:"?page=11"};
+          }
+          if (name === "DELETE_TEMPLATE") { removed=data.x01; return {removed:true}; }
+          if (name === "GUARDAR") {
+            creates.push(data.x01);
+            saved=JSON.parse(data.f01.join(""));
+            if (creates.length===1) await new Promise(resolve=>{resolveSave=resolve;});
+            return {id:"2",editUrl:"?p11_template=2&cs=fixture"};
+          }
           if (name === "RECIENTES") return {batches:[{BATCH_ID:27,OBJECT_KEY:"entrada/externo.zip"}]};
           if (name === "ESTADO") {
             if (data.x01) selected=data.x01;
@@ -43,20 +473,140 @@ class ApexControlsTest(unittest.TestCase):
         }}};
         HTMLAnchorElement.prototype.click=function() {downloaded=this.href;};
         (async()=>{
-          InvoiceEditor.start(); InvoiceMonitor.start(); await nextTick();
-          check(dom("#inv-name").value===catalog.name && !dom("#inv-version, #inv-number"),"open the only saved template");
+          await InvoiceEditor.start(); InvoiceMonitor.start();
+          const existing=dom("#inv-template-list tr");
+          const edit=existing.querySelector('a[aria-label^="Edit fields"]');
+          check(edit.getAttribute("href")==="?p11_template=1&cs=fixture" && edit.querySelector("svg") &&
+                !existing.querySelector('a[aria-label^="View fields"]') && !list.querySelector("#inv-template-detail"),
+                "the pencil points to the separate editor");
+          existing.querySelector('button[aria-label^="Download JSON"]').click(); await nextTick();
+          const exported=await (await fetch(downloaded)).json();
+          check(exported.name===catalog.name && !Object.hasOwn(exported,"version"),"download saved template");
+          const trash=existing.querySelector('button[aria-label^="Delete template"]');
+          const confirmDelete=dom("#inv-template-delete");
+          check(trash===existing.querySelector("td:last-child").lastElementChild, "template delete is the rightmost action");
+          trash.click();
+          check(confirmDelete.open && confirmDelete.textContent.includes(catalog.name) &&
+                confirmDelete.querySelector("[data-confirm]").textContent === "Delete", "confirm the selected template with Delete");
+          confirmDelete.querySelector("[data-cancel]").click();
+          check(!confirmDelete.open && !removed,"cancel leaves the template active");
+          trash.click();
+          confirmDelete.querySelector("[data-confirm]").click();
+          await nextTick();
+          check(removed==="1" && !confirmDelete.open && list.textContent.includes("No templates have been saved."),
+                "confirmed deletion reloads the list");
           const transfer=new DataTransfer();
           transfer.items.add(new File([JSON.stringify({...catalog,name:"Imported catalog",version:9})],"plantilla.json",{type:"application/json"}));
           const input=dom("#inv-json-file"); input.files=transfer.files; input.dispatchEvent(new Event("change"));
-          for(let i=0; i<100 && dom("#inv-name").value!=="Imported catalog"; i++) await nextTick();
-          check(dom("#inv-name").value==="Imported catalog" && editor.querySelectorAll("details").length===12,"import");
-          const label=editor.querySelector("details input");
-          label.value="Campo editado"; label.dispatchEvent(new Event("input",{bubbles:true}));
-          dom("#inv-save").click(); await nextTick();
-          check(!Object.hasOwn(saved,"version") && saved.name==="Imported catalog" && saved.fields[0].label==="Campo editado","save edits without versioning");
-          check(saved.fields[0].definition===catalog.fields[0].definition,"preserve metadata");
-          dom("#inv-download").click(); await nextTick();
-          check(JSON.stringify(await (await fetch(downloaded)).json())===JSON.stringify(saved),"download");
+          for(let i=0; i<100 && !redirected; i++) await nextTick();
+          check(redirected?.startsWith("?page=11#import="),"import navigates with one-time draft");
+          const hash=new URL(redirected, location.href).hash;
+          const key="invoice-template-import:"+new URLSearchParams(hash.slice(1)).get("import");
+          history.replaceState(null, "", hash);
+          list.remove();
+          await InvoiceEditor.start();
+          const groups=()=>editor.querySelectorAll("#inv-fields details[data-field]");
+          const label=()=>groups()[0].querySelector("input");
+          check(!dom("#inv-template-detail").hidden && dom("#inv-name").value==="Imported catalog" &&
+                document.activeElement===dom("#inv-name") && groups().length===12 && !sessionStorage.getItem(key),
+                "import draft populates the separate editor once");
+          const fieldAction=(index,selector)=>groups()[index].parentElement.querySelector(selector);
+          const editIcon=fieldAction(1,".inv-field-edit"), saveIcon=fieldAction(0,".inv-field-save");
+          check(editIcon.querySelector('svg[aria-hidden="true"]') && saveIcon.querySelector('svg[aria-hidden="true"]') &&
+                !editIcon.textContent.trim() && !saveIcon.textContent.trim() &&
+                editIcon.getAttribute("aria-label")==="Edit field 2" &&
+                saveIcon.getAttribute("aria-label")==="Save template from field 1" &&
+                getComputedStyle(fieldAction(0,".inv-field-edit")).display==="none" &&
+                getComputedStyle(fieldAction(1,".inv-field-save")).display==="none",
+                "field edit and save use named SVG buttons in their respective states");
+          check(groups()[0].open && !groups()[1].open && groups()[0].querySelectorAll("label").length===6 &&
+                groups()[0].querySelector("textarea").rows===3 && fieldAction(0,".inv-field-remove svg") &&
+                groups()[0].querySelector(".inv-field-number").textContent==="#1",
+                "each field has labeled form controls and a remove icon");
+          const grid=groups()[0].querySelector(".inv-template-field-controls");
+          const [descriptionBox, labelsBox]=[...grid.querySelectorAll("textarea")].map(control=>control.getBoundingClientRect());
+          const typeBox=grid.querySelector("select").getBoundingClientRect();
+          const keyBox=grid.querySelectorAll("input")[1].getBoundingClientRect();
+          check(getComputedStyle(grid).gridTemplateColumns.split(" ").length===4 &&
+                Math.abs(descriptionBox.right-keyBox.right)<1 && Math.abs(labelsBox.left-typeBox.left)<1 &&
+                getComputedStyle(dom("#inv-fields")).overflowY==="auto" &&
+                dom("#inv-fields").scrollHeight>dom("#inv-fields").clientHeight &&
+                groups()[0].querySelector("textarea").getBoundingClientRect().height>=80,"wide form uses multiple columns and internal scrolling");
+          const templateName=dom("#inv-name");
+          check(getComputedStyle(editor).maxWidth==="none" &&
+                dom("#inv-template-detail").getBoundingClientRect().width===editor.getBoundingClientRect().width &&
+                templateName.closest("label").querySelector("span").textContent==="Template name" &&
+                getComputedStyle(templateName).borderTopWidth==="0px", "template form fills the editor and keeps the label inside the control");
+          editor.style.inlineSize="22rem";
+          check(getComputedStyle(grid).gridTemplateColumns.split(" ").length===1 && grid.scrollWidth<=grid.clientWidth,
+                "narrow forms stack without horizontal overflow");
+          editor.style.inlineSize="";
+          const toggle=dom("#inv-toggle-fields");
+          toggle.click();
+          check([...groups()].every(group=>group.open) && toggle.getAttribute("aria-expanded")==="true", "expand every field");
+          toggle.click();
+          check([...groups()].every(group=>!group.open), "collapse every field");
+          const fieldList=dom("#inv-fields"), lastField=groups()[groups().length-1], lastSummary=lastField.querySelector("summary");
+          const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
+          const canAnimate=CSS.supports("selector(details::details-content)") && !reduced;
+          const fieldTransitions=()=>fieldList.getAnimations({subtree:true})
+            .filter(animation=>animation.transitionProperty==="grid-template-rows");
+          check(getComputedStyle(fieldList).scrollBehavior===(reduced ? "auto" : "smooth"), "scroll follows the motion preference");
+          fieldList.style.scrollBehavior="auto";
+          fieldList.style.maxBlockSize="26rem";
+          for (const animation of fieldTransitions()) animation.finish();
+          fieldList.scrollTop=fieldList.scrollHeight;
+          await nextTick();
+          const beforeExpand=fieldList.scrollTop, pageTop=window.scrollY;
+          lastSummary.click();
+          const opening=fieldTransitions();
+          check(Boolean(opening.length)===canAnimate, "opening respects the motion preference");
+          for (const animation of opening) animation.finish();
+          await nextTick();
+          check(lastField.open && fieldList.scrollTop>beforeExpand && window.scrollY===pageTop &&
+                lastField.getBoundingClientRect().bottom<=fieldList.getBoundingClientRect().bottom,
+                "opening the last field reveals its form within the internal list");
+          lastSummary.click();
+          const closing=fieldTransitions();
+          check(!lastField.open && Boolean(closing.length)===canAnimate, "closing respects the motion preference");
+          for (const animation of closing) animation.finish();
+          fieldList.style.maxBlockSize="";
+          fieldList.style.scrollBehavior="";
+          fieldAction(0,".inv-field-edit").click();
+          fieldAction(1,".inv-field-edit").click();
+          check(!groups()[0].open && groups()[1].open, "opening one field folds the other");
+          dom("#inv-add").click();
+          check(groups().length===13 && groups()[12].open && !groups()[1].open &&
+                document.activeElement===groups()[12].querySelector("input"),"add focuses the expanded form");
+          fieldAction(12,".inv-field-remove").click();
+          const deleteField=dom("#inv-field-delete");
+          check(deleteField.open && deleteField.querySelector("[data-field-name]").textContent==="New field" && groups().length===13,
+                "the trash names the field and asks before altering the draft");
+          deleteField.querySelector("[data-cancel]").click();
+          check(!deleteField.open && groups().length===13 && groups()[12].open,"cancel keeps the field and its open panel");
+          fieldAction(12,".inv-field-remove").click();
+          deleteField.querySelector("[data-confirm]").click();
+          check(!deleteField.open && groups().length===12 && !groups()[0].open && !creates.length,"delete removes only the draft field");
+          fieldAction(0,".inv-field-edit").click();
+          label().value="Campo editado"; label().dispatchEvent(new Event("input",{bubbles:true}));
+          const description=groups()[0].querySelector("textarea");
+          description.value="Identificador del emisor, en el encabezado";
+          description.dispatchEvent(new Event("input",{bubbles:true}));
+          check(groups()[0].querySelector("summary").textContent==="#1 Campo editado","summary retains number and reflects the label");
+          fieldAction(0,".inv-field-save").click();
+          check(dom(".inv-template-save").disabled, "field save locks the header save while pending");
+          check(!Object.hasOwn(saved,"version") && saved.name==="Imported catalog" && creates[0]==="",
+                "import creates a template without a previous version");
+          check(saved.fields[0].definition==="Identificador del emisor, en el encabezado" &&
+                saved.fields[1].definition===catalog.fields[1].definition,"save and preserve descriptions");
+          label().value="Edición posterior"; label().dispatchEvent(new Event("input",{bubbles:true}));
+          resolveSave(); await nextTick();
+          check(label().value==="Edición posterior" && dom("#inv-message").textContent.includes("unsaved") &&
+                location.search==="?p11_template=2&cs=fixture","save preserves edits made in flight");
+          dom(".inv-template-save").click(); await nextTick();
+          check(creates[1]==="2" && saved.fields[0].label==="Edición posterior" &&
+                dom("#inv-message").textContent==="Template saved." && dom(".inv-template-save").disabled &&
+                fieldAction(0,".inv-field-save").disabled,"save targets the returned version and disarms both save controls");
           const select=zip.querySelector(".inv-batch"); select.value="27"; select.dispatchEvent(new Event("change"));
           await nextTick(); check(selected==="27" && zip.querySelector(".inv-range").textContent==="1–20 of 21","external selection");
           zip.querySelector(".inv-next").click(); await nextTick();
@@ -66,7 +616,85 @@ class ApexControlsTest(unittest.TestCase):
           document.body.dataset.outcome="pass";
         })().catch(e=>{document.body.dataset.outcome="failure: "+e.message;});
         """
-        self.run_controls(("00004", "00007"), harness)
+        for reduced_motion in (False, True):
+            with self.subTest(reduced_motion=reduced_motion):
+                self.run_controls(("00004", "00011", "00007"), harness,
+                                  f"<style>{editor_css}</style>"
+                                  '<button class="inv-template-import">Import</button>'
+                                  '<input type="hidden" id="P11_TEMPLATE"><button class="inv-template-save">Save</button>',
+                                  reduced_motion=reduced_motion)
+
+    def test_template_editor_loads_and_saves_the_requested_version(self):
+        harness = """
+        const editor=document.getElementById("invoice-field-editor");
+        const region=document.createElement("div");
+        region.className="t-Region";
+        region.innerHTML='<h2 class="t-Region-title">Template fields</h2>';
+        editor.before(region); region.append(editor);
+        const detail=document.getElementById("inv-template-detail");
+        const save=document.querySelector(".inv-template-save");
+        const redirects=[];
+        let resolveOpen, savedWith, failSave=false;
+        window.apex = {navigation:{redirect:(...args)=>redirects.push(args)},server:{process:async (name, data)=>{
+          if (name==="ABRIR" && data.x01==="39") {
+            await new Promise(resolve=>{resolveOpen=resolve;});
+            return {definition:JSON.stringify(catalog)};
+          }
+          if (name==="GUARDAR") {
+            if (failSave) throw Error("Save failed in the fixture");
+            savedWith=data.x01;
+            return {id:"40",editUrl:"?p11_template=40"};
+          }
+          throw Error("unexpected template version");
+        }}};
+        (async()=>{
+          const loading=InvoiceEditor.start();
+          if (!detail.hidden || !save.disabled) throw Error("save disabled until template loads");
+          resolveOpen(); await loading;
+          const input=document.getElementById("inv-name");
+          const changeName=value=>{input.value=value;input.dispatchEvent(new Event("input",{bubbles:true}));};
+          if (detail.hidden || !save.disabled || input.value!==catalog.name)
+              throw Error("load the requested template with Save disabled");
+          changeName("Billing edit");
+          if (save.disabled) throw Error("a changed name enables Save");
+          changeName(catalog.name);
+          if (!save.disabled) throw Error("restoring the original name disables Save");
+          changeName("Billing saved");
+          save.click();
+          await new Promise(resolve=>setTimeout(resolve,10));
+          if (savedWith!=="39" || location.search!=="?p11_template=40" || !save.disabled)
+              throw Error("save did not send the version originally loaded");
+          const back=region.querySelector('a[aria-label="Back to Templates"]');
+          const dialog=document.getElementById("inv-template-leave");
+          back.click();
+          if (dialog.open || redirects.length!==1 || redirects[0][0]!==back.href || redirects[0][1]!==true)
+              throw Error("a clean editor returns directly to Templates");
+          changeName("Billing draft");
+          back.click();
+          if (!dialog.open || redirects.length!==1) throw Error("the editor confirms before discarding a draft");
+          dialog.querySelector("[data-cancel]").click();
+          if (dialog.open || input.value!=="Billing draft" || redirects.length!==1)
+              throw Error("cancel preserves the draft and stays in the editor");
+          back.click(); dialog.querySelector("[data-discard]").click();
+          if (dialog.open || redirects.length!==2 || redirects[1][0]!==back.href || redirects[1][1]!==true ||
+              !window.dispatchEvent(new Event("beforeunload",{cancelable:true})))
+              throw Error("confirmed discard returns without a second warning");
+          changeName("Billing to save before leaving");
+          failSave=true;
+          back.click(); dialog.querySelector("[data-save]").click();
+          await new Promise(resolve=>setTimeout(resolve,10));
+          if (redirects.length!==2 || save.disabled || !document.getElementById("inv-message").textContent.includes("Save failed"))
+              throw Error("a failed Save keeps the draft in the editor");
+          failSave=false;
+          back.click(); dialog.querySelector("[data-save]").click();
+          await new Promise(resolve=>setTimeout(resolve,10));
+          if (redirects.length!==3 || redirects[2][0]!==back.href || savedWith!=="40" || !save.disabled)
+              throw Error("Save from the confirmation saves the selected version before returning");
+          document.body.dataset.outcome="pass";
+        })().catch(e=>{document.body.dataset.outcome="failure: "+e.message;});
+        """
+        self.run_controls(("00011",), harness,
+                          '<input type="hidden" id="P11_TEMPLATE" value="39"><button class="inv-template-save">Save</button>')
 
     def test_pdf_fields_and_ocr_lines_have_separate_clickable_layers(self):
         harness = """
@@ -148,7 +776,16 @@ class ApexControlsTest(unittest.TestCase):
             const valueStyle=getComputedStyle(found.querySelector("strong"));
             if(Math.abs(parseFloat(valueStyle.fontSize) - parseFloat(rem)*.9)>.01 ||
                valueStyle.fontWeight!=="400" || valueStyle.color!=="rgb(0, 0, 0)") throw Error("plain black field values");
-            if(Math.abs(page.width-panel.width)>1 || Math.abs(page.bottom-panel.bottom)>1) throw Error("full-bleed document");
+            const previewArea=documentLoader.querySelector(".inv-preview");
+            if(Math.abs(page.width-previewArea.clientWidth)>1 || getComputedStyle(previewArea).overflowY!=="auto")
+              throw Error("the document fits its own scroll pane");
+            const docHeader=docTitle.closest("header").getBoundingClientRect().top;
+            if(previewArea.scrollHeight>previewArea.clientHeight) {
+              previewArea.scrollTop=50;
+              if(previewArea.scrollTop<=0 || Math.abs(docTitle.closest("header").getBoundingClientRect().top-docHeader)>1)
+                throw Error("the document scrolls below the fixed controls");
+              previewArea.scrollTop=0;
+            }
             if(getComputedStyle(image.parentElement).boxShadow!=="none") throw Error("document shadow");
             if(Math.abs(resultsPanel.height-panel.height)>1 || resultsArea.scrollHeight<=resultsArea.clientHeight) throw Error("results contained by document height");
             resultsArea.scrollTop=100;
@@ -219,8 +856,10 @@ class ApexControlsTest(unittest.TestCase):
             const file=document.createElement("input"); file.type="file"; file.id=file.name="P6_FILE";
             document.querySelector(".t-Region-bodyWrap").append(file);
             const run=document.querySelector(".inv-pdf-run");
-            if(run.textContent!=="New execution" || run.disabled) throw Error("completed result supports starting a new execution");
-            run.click();
+            const back=document.querySelector(".inv-pdf-back");
+            if(!run.hidden || back.hidden || back.nextElementSibling.textContent!=="Direct Processing") throw Error("completed result uses the back arrow beside the title");
+            back.click();
+            document.querySelector("#inv-pdf-exit [data-accept]").click();
             if(!run.disabled) throw Error("empty form disables extraction");
             if(!templateTitle.hidden) throw Error("a new execution clears the previous template heading");
             const upload=new DataTransfer(); upload.items.add(new File(["%PDF-1.4"],"synthetic.pdf",{type:"application/pdf"}));
@@ -229,7 +868,11 @@ class ApexControlsTest(unittest.TestCase):
             if(preview.querySelector("iframe, img") || !layer.disabled ||
                getComputedStyle(spread).display!=="none") throw Error("preview stays hidden until submit");
             if(!status.textContent.includes("Ready to extract: synthetic.pdf")) throw Error("selection feedback");
-            if(run.disabled || getComputedStyle(spread).display!=="none") throw Error("a valid PDF is ready to use the current catalog");
+            if(!run.disabled || getComputedStyle(spread).display!=="none") throw Error("a PDF alone cannot start extraction");
+            const template=document.getElementById("P6_ROUTE");
+            template.value="source/invoice-catalog/";
+            template.dispatchEvent(new Event("change"));
+            if(run.disabled) throw Error("selecting a template enables extraction for a valid PDF");
             const invalid=new DataTransfer(); invalid.items.add(new File(["invalid"],"invalid.txt"));
             file.files=invalid.files; file.dispatchEvent(new Event("change"));
             if(!status.classList.contains("is-error") || getComputedStyle(status).position==="absolute") throw Error("file errors are visible");
@@ -245,12 +888,12 @@ class ApexControlsTest(unittest.TestCase):
                 if(!run.disabled || getComputedStyle(run,"::before").animationName!=="inv-pdf-spin") throw Error("inline spinner and blocked action on submit");
                 if(getComputedStyle(document.querySelector(".t-Region-bodyWrap")).display!=="none") throw Error("upload form is hidden during submit");
                 const first=await request;
-                if(first.args.pageItems || Object.hasOwn(first.args,"x03") || first.args.x04!=="synthetic.pdf" ||
+                if(first.args.pageItems || Object.hasOwn(first.args,"x03") || first.args.x04!=="synthetic.pdf" || first.args.x06!==template.value ||
                    atob(first.args.f01.join(""))!=="%PDF-1.4" || !(first.options.timeout>0)) throw Error("Ajax upload sends file bytes without setting session state");
                 if(resultsArea.closest(".t-skel").dataset.state!=="loading" || !resultsArea.inert) throw Error("upload shows the placeholder");
                 if(documentLoader.dataset.state!=="loading" || !preview.inert || preview.querySelector("iframe, img"))
                   throw Error("document remains concealed while the upload is pending");
-                if(!status.textContent.includes("Submitting PDF") || getComputedStyle(spread).display==="none" ||
+                if(!status.textContent.includes("Uploading the original PDF") || getComputedStyle(spread).display==="none" ||
                    document.querySelector('[aria-current="step"]').textContent!=="ReceivedIn progress") throw Error("submit immediately opens the live timeline");
                 if(templateTitle.hidden || templateTitle.textContent!=="Invoice Catalog") throw Error("the current template appears during upload");
                 const placeholder=documentLoader.querySelector(".inv-document-placeholder");
@@ -294,10 +937,95 @@ class ApexControlsTest(unittest.TestCase):
         """
         self.run_controls(("00006",), harness, """
             <form class="inv-pdf-input">
+              <div class="t-Region-headerItems--title"><h2 class="t-Region-title">Direct Processing</h2></div>
               <button type="button" class="inv-pdf-run">Run extraction</button>
-              <div class="t-Region-bodyWrap"></div>
+              <div class="t-Region-bodyWrap"><select id="P6_ROUTE" required>
+                <option value="">Choose a template</option><option value="source/invoice-catalog/">Invoice Catalog</option>
+              </select></div>
             </form>
         """)
+
+    def test_pdf_hover_scrolls_only_document_to_reveal_evidence(self):
+        harness = """
+        const field=(label,top)=>({FIELD_KEY:label,LABEL:label,STATUS:"found",PAGE_NO:1,
+          EVIDENCE_BOX:[.2,top,.4,top+.025]});
+        const image="data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="2000"/>');
+        const data={tracking:"fixture",items:[{STATE:"DONE",STAGE:"DONE",TEMPLATE_NAME:"Billing"}],
+          pages:[{PAGE_NO:1,WIDTH_PX:640,HEIGHT_PX:2000,IMAGE_URL:image}],
+          fields:[field("First evidence",.025),field("Last evidence",.86),
+            ...Array.from({length:24},(_,i)=>({FIELD_KEY:"padding-"+i,LABEL:"Field "+i,STATUS:"absent"}))]};
+        window.apex={server:{process:async()=>data}};
+        InvoiceMonitor.start();
+        setTimeout(()=>{
+          try {
+            const preview=document.querySelector(".inv-preview"), results=document.querySelector(".inv-results");
+            const [first,last]=results.querySelectorAll(".inv-match");
+            const mark=field=>preview.querySelector(`[data-key="${field}"]`);
+            const visible=marker=>{
+              const top=preview.getBoundingClientRect().top+preview.clientTop;
+              const box=marker.getBoundingClientRect();
+              return box.top>=top-1 && box.bottom<=top+preview.clientHeight+1;
+            };
+            const hover=(row,type="mouse")=>row.dispatchEvent(new PointerEvent("pointerenter",{pointerType:type}));
+            const scrollTo=preview.scrollTo.bind(preview), requests=[];
+            preview.scrollTo=options=>{requests.push(options);scrollTo({...options,behavior:"instant"});};
+            const behavior=matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+            results.scrollTop=90;
+            const listTop=results.scrollTop, outerTop=window.scrollY;
+            if(preview.inert || !listTop || !visible(mark("First evidence")) || visible(mark("Last evidence")))
+              throw Error("fixture has a scrolled results list and both visible and hidden evidence");
+            hover(last,"touch");
+            if(requests.length || preview.scrollTop) throw Error("touch does not scroll on pointerenter");
+            hover(last);
+            if(requests.at(-1)?.behavior!==behavior || !visible(mark("Last evidence")) || !preview.scrollTop)
+              throw Error("hover reveals evidence below the viewport using the requested motion preference");
+            const position=preview.scrollTop;
+            hover(last);
+            if(preview.scrollTop!==position) throw Error("visible evidence keeps the current document position");
+            hover(first);
+            if(requests.at(-1)?.behavior!==behavior || !visible(mark("First evidence")) || preview.scrollTop>=position)
+              throw Error("hover reveals evidence above the viewport");
+            if(results.scrollTop!==listTop || window.scrollY!==outerTop)
+              throw Error("hover never moves the field list or page");
+            document.body.dataset.outcome="pass";
+          } catch(e) { document.body.dataset.outcome=e.message; }
+        },20);
+        """
+        for reduced_motion in (False, True):
+            with self.subTest(reduced_motion=reduced_motion):
+                self.run_controls(("00006",), harness, reduced_motion=reduced_motion)
+
+    def test_pdf_highlights_services_from_their_saved_cell_locations(self):
+        harness = """
+        const line = (FRAGMENT_NO, TEXT_VALUE, EVIDENCE_BOX, PAGE_NO=1) => ({FRAGMENT_NO, TEXT_VALUE, EVIDENCE_BOX, PAGE_NO});
+        const service = (FIELD_KEY, ORIGINAL_TEXT) => ({FIELD_KEY, ORIGINAL_TEXT, LABEL:FIELD_KEY,
+          STATUS:"found", METHOD:"native", PAGE_NO:1, EVIDENCE:"Servicio / " + ORIGINAL_TEXT.split("; ")[0]});
+        const data = {tracking:"fixture", items:[{STATE:"DONE", STAGE:"DONE", TEMPLATE_NAME:"Billing"}],
+          pages:[{PAGE_NO:1,WIDTH_PX:600,HEIGHT_PX:800,IMAGE_URL:"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"}],
+          fields:[service("Services", "Glucosa en suero; Radiografia de torax"), service("Ambiguous", "Repetido; Radiografia de torax")],
+          lines:[line(1,"Glucosa en suero",[.23,.2,.51,.22]), line(2,"Radiografia de torax",[.23,.25,.58,.27]),
+            line(3,"Repetido",[.23,.10,.38,.12]), line(4,"Repetido",[.23,.13,.38,.15]),
+            line(5,"Glucosa en suero",[.23,.2,.51,.22],2)]};
+        window.apex={server:{process:async()=>data}};
+        InvoiceMonitor.start();
+        setTimeout(()=>{
+          try {
+            const marker=document.querySelector('[data-key="Services"]');
+            const [match,ambiguous]=document.querySelectorAll(".inv-match");
+            const mask=document.querySelector(".inv-evidence-mask");
+            if(!marker || marker.style.left!=="23%" || marker.style.top!=="20%" || !ambiguous || ambiguous.querySelector("button"))
+              throw Error("service cells on the matching page yield one box only where the match is unique");
+            if(Math.abs(parseFloat(marker.style.width)-35)>.01 || Math.abs(parseFloat(marker.style.height)-7)>.01)
+              throw Error("the service box includes both table rows");
+            match.dispatchEvent(new PointerEvent("pointerenter",{pointerType:"mouse"}));
+            if(!mask.classList.contains("is-active") || !marker.classList.contains("is-spotlit")) throw Error("hover highlights the service evidence");
+            match.dispatchEvent(new PointerEvent("pointerleave",{pointerType:"mouse"}));
+            if(mask.classList.contains("is-active")) throw Error("leaving the service clears the hover highlight");
+            document.body.dataset.outcome="pass";
+          } catch(e) { document.body.dataset.outcome=e.message; }
+        },20);
+        """
+        self.run_controls(("00006",), harness)
 
     def test_pdf_tracks_live_stages_and_resets_when_starting_a_new_execution(self):
         harness = """
@@ -323,6 +1051,12 @@ class ApexControlsTest(unittest.TestCase):
           check(panel.dataset.state==="loading" && panel.getAttribute("aria-busy")==="true" && results.inert,
                 "busy results are replaced by the placeholder");
           check(documentPending(), "reopening a queued job keeps the original PDF hidden");
+          const lockedSelectors=[...document.querySelectorAll(".inv-page-controls select, .inv-field-controls select")];
+          check(lockedSelectors.length===4 && lockedSelectors.every(select=>{
+            const label=select.closest("label"), style=getComputedStyle(select);
+            return select.disabled && style.color===getComputedStyle(label.querySelector("span")).color &&
+              style.backgroundColor==="rgba(0, 0, 0, 0)" && style.opacity==="1";
+          }), "each disabled control grays out its label and value together");
           check(placeholder.getAttribute("aria-hidden")==="true" && getComputedStyle(placeholder).visibility==="visible" && !results.textContent,
                 "decorative skeleton is visible in place of waiting text");
           const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -341,10 +1075,20 @@ class ApexControlsTest(unittest.TestCase):
             check(current().previousElementSibling.dataset.state==="Complete", "previous stage is complete");
           }
           row={STATE:"DONE", STAGE:"DONE"};
-          fields=[{FIELD_KEY:"invoice", LABEL:"Invoice number", STATUS:"found", NORMALIZED_TEXT:"DEMO"}];
+          fields=[{FIELD_KEY:"invoice", LABEL:"Invoice number", STATUS:"found", NORMALIZED_TEXT:"DEMO"},
+                  {FIELD_KEY:"amount", LABEL:"Invoice total", STATUS:"found", METHOD:"genai", NORMALIZED_TEXT:"25000", PAGE_NO:1},
+                  {FIELD_KEY:"reference", LABEL:"Reviewed reference", STATUS:"found", METHOD:"genai", NORMALIZED_TEXT:"OLD",
+                   EFFECTIVE_VALUE:"QA-CORRECTED", REVIEW_STATE:"APROBADO", PAGE_NO:1}];
           await nextPoll();
+          const vision=results.querySelector('.inv-field-status[data-status="review"]');
+          check(vision?.textContent==="Needs review" && vision.closest("article").textContent.includes("Generative AI"),
+                "a value recovered by vision is identified and requires review");
+          const approved=results.querySelector('.inv-field-status[data-status="approved"]');
+          check(approved?.textContent==="Approved" && approved.closest("article").textContent.includes("QA-CORRECTED"),
+                "direct processing shows the reviewed value and status when reopened");
           check(current().textContent==="ResultComplete" && getComputedStyle(form).display==="none", "completed review keeps the form hidden");
-          check(!run.disabled && run.textContent==="New execution" && getComputedStyle(run,"::before").animationName==="none", "completion offers a new execution");
+          const back=document.querySelector(".inv-pdf-back");
+          check(run.hidden && !back.hidden && back.getAttribute("aria-label")==="Back to new execution", "completion offers a back arrow");
           check(panel.dataset.state==="ready" && panel.getAttribute("aria-busy")==="false" && !results.inert && results.textContent.includes("DEMO"),
                 "real results replace the busy state and become accessible");
           const frame=preview.querySelector("iframe");
@@ -353,17 +1097,47 @@ class ApexControlsTest(unittest.TestCase):
           frame.dispatchEvent(new Event("load"));
           check(documentLoader.dataset.state==="ready" && !preview.inert, "the original PDF is revealed after loading");
           check(getComputedStyle(results).transitionDuration===(reducedMotion ? "0s" : "0.4s, 0.4s"), "reveal follows the motion preference");
-          run.click();
-          check(run.disabled && run.textContent==="Run extraction" && getComputedStyle(form).display!=="none", "new execution restores upload controls");
+          back.click();
+          const exit=document.querySelector("#inv-pdf-exit");
+          const cancel=exit.querySelector("[data-cancel]"), accept=exit.querySelector("[data-accept]");
+          check(exit.open && exit.querySelector("h2").textContent==="Exit review view?" &&
+                cancel.textContent==="Cancel" && accept.textContent==="Accept" && !back.hidden,
+                "back asks in English before leaving the review");
+          cancel.click();
+          check(!exit.open && !back.hidden && preview.querySelector("iframe")===frame,
+                "cancel keeps the open review and its document");
+          back.click();
+          accept.click();
+          check(!exit.open, "accept closes the confirmation");
+          check(back.hidden && !run.hidden && run.disabled && run.textContent==="Run extraction" && getComputedStyle(form).display!=="none", "new execution restores upload controls");
           check(getComputedStyle(document.querySelector(".inv-split")).display==="none" && !results.querySelector(".inv-match"), "previous review is hidden");
           check(document.activeElement.id==="P6_FILE", "focus returns to the PDF input");
+          const transfer=new DataTransfer();
+          transfer.items.add(new File(["%PDF-1.4"], "synthetic.pdf"));
+          const upload=document.getElementById("P6_FILE");
+          upload.files=transfer.files;
+          upload.dispatchEvent(new Event("change"));
+          const template=document.getElementById("P6_ROUTE");
+          check(run.disabled && template.value==="", "a new execution requires selecting a template");
+          template.value="source/qa/"; template.dispatchEvent(new Event("change"));
+          check(!run.disabled, "a template and valid PDF enable extraction");
+          template.value=""; template.dispatchEvent(new Event("change"));
+          check(run.disabled, "clearing the template disables extraction again");
+          template.value="source/qa/"; template.dispatchEvent(new Event("change"));
+          form.querySelector(".a-FileDrop-remove").click();
+          check(run.disabled, "APEX remove disables extraction even without a native change event");
           document.body.dataset.outcome="pass";
         })().catch(error=>{document.body.dataset.outcome=error.message;});
         """
         self.run_controls(("00006",), harness, """
             <section class="inv-pdf-input">
+              <div class="t-Region-headerItems--title"><h2 class="t-Region-title">Direct Processing</h2></div>
               <button class="inv-pdf-run">Run extraction</button>
-              <div class="t-Region-bodyWrap"><input type="file" id="P6_FILE"></div>
+              <div class="t-Region-bodyWrap"><div id="P6_FILE_CONTAINER">
+                <select id="P6_ROUTE" required><option value="">Choose a template</option><option value="source/qa/">QA</option></select>
+                <input type="file" id="P6_FILE">
+                <button type="button" class="a-FileDrop-remove">Remove</button>
+              </div></div>
             </section>
         """)
 
@@ -386,22 +1160,103 @@ class ApexControlsTest(unittest.TestCase):
         """
         self.run_controls(("00006",), harness)
 
-    def run_controls(self, page_numbers, harness, markup=""):
+    def test_batch_and_direct_fields_share_numbered_dialog(self):
+        page = (APP / "pages/p00002-documentos.apx").read_text(encoding="utf8")
+        script = re.search(r"```javascript\n(.*?)\n\s*```", page, re.S)[1]
+        styles = re.search(r"```css\n(.*?)\n\s*```", page, re.S)[1]
+        dialogs = re.search(r"region dialogs \(.*?```html\n(.*?)\n\s*```", page, re.S)[1]
+
+        for mode in ("batch", "direct"):
+            with self.subTest(mode=mode):
+                direct = mode == "direct"
+                html = (dialogs.replace("&P2_BATCH!ATTR.", "" if direct else "7")
+                        .replace("&P2_TEST!ATTR.", "evidence-2" if direct else "")
+                        .replace("f?p=&APP_ID.:1:&APP_SESSION.", "#executions"))
+                markup = f"<style>{styles}</style>{html}"
+                if not direct:
+                    eye = re.search(r"column DOCUMENT_ID \(.*?```html\n(.*?)\n\s*```", page, re.S)[1]
+                    markup += (
+                        '<div class="inv-batch-detail"><h2 class="t-Region-title">Batch 7 · Documents</h2>'
+                        + eye.replace("#DOCUMENT_ID!ATTR#", "11").replace("#MEMBER_NAME!ATTR#", "sample.pdf")
+                        + "</div>"
+                    )
+                harness = "const direct=" + json.dumps(direct) + ";\n" + """
+                const calls = [];
+                window.apex = {server: {process: async (name, params) => {
+                    calls.push({name, params});
+                    return {filename: direct ? "direct.pdf" : null, items: [
+                        {LABEL: "Invoice number", EFFECTIVE_VALUE: "DEMO-7", PAGE_NO: 1,
+                         METHOD: "native", REVIEW_STATE: "LEIDO", RESULT_ID: 25, REVISION: 0},
+                        {LABEL: "Total", EFFECTIVE_VALUE: "300.00", METHOD: "genai",
+                         REVIEW_STATE: "REVISAR", RESULT_ID: 26, REVISION: 0}
+                    ]};
+                }}};
+                """ + script + """
+                const check = (ok, message) => { if (!ok) throw Error(message); };
+                (async () => {
+                    const modal = document.querySelector("#inv-fields-dialog");
+                    const heading = document.querySelector(direct ? "#inv-direct-heading h1" : ".t-Region-title");
+                    check(heading.previousElementSibling.getAttribute("aria-label")==="Back to Monitoring",
+                          "Back control is directly before the active heading");
+                    check(modal.open===direct, "Direct opens the dialog on entry, Batch waits for an action");
+                    if (!direct) {
+                        const eye = document.querySelector("button[data-document]");
+                        eye.addEventListener("click", event => event.stopPropagation());
+                        eye.querySelector("svg").dispatchEvent(new MouseEvent("click", {bubbles:true}));
+                    }
+                    await Promise.resolve();
+                    check(calls.length===1 && calls[0].name==="LOAD_DOCUMENT_FIELDS", "One fields request");
+                    const request = calls[0].params;
+                    check(direct ? request.x03==="evidence-2" : request.x01==="11" && request.x02==="7",
+                          "Request identifies the right evidence");
+                    check(modal.querySelector("h2").textContent===(direct ? "direct.pdf" : "sample.pdf"), "Loaded filename");
+                    const rows = [...modal.querySelectorAll("tbody tr")];
+                    check(modal.querySelector("th").textContent==="#" && rows.map(r=>r.cells[0].textContent).join(",")==="1,2",
+                          "Numbered rows are first in both dialogs");
+                    check(rows[0].cells[2].textContent==="DEMO-7" &&
+                          rows[1].textContent.includes("Generative AI") && rows[1].textContent.includes("Needs review"),
+                          "Extracted values and review states are visible");
+                    check(modal.querySelector("[data-review-column]").hidden===direct &&
+                          rows[0].querySelector("button")?.disabled!==true &&
+                          Boolean(rows[0].querySelector("button"))!==direct,
+                          "Only batch fields can open a correction");
+                    const close = modal.querySelector("[data-dialog-close]");
+                    const glyph = close.querySelector("svg");
+                    const buttonRect = close.getBoundingClientRect(), glyphRect = glyph.getBoundingClientRect();
+                    check(getComputedStyle(glyph).stroke==="rgb(41, 39, 36)" &&
+                          Math.abs(buttonRect.x + buttonRect.width/2 - glyphRect.x - glyphRect.width/2) < 1 &&
+                          Math.abs(buttonRect.y + buttonRect.height/2 - glyphRect.y - glyphRect.height/2) < 1,
+                          "Close SVG is dark and centered on both axes");
+                    if (!direct) {
+                        rows[0].querySelector("button").click();
+                        check(document.querySelector("#inv-review-dialog").open, "Batch correction remains available");
+                    }
+                    document.body.dataset.outcome = "pass";
+                })().catch(error => { document.body.dataset.outcome = error.message; });
+                """
+                self.run_controls((), harness, markup)
+
+    def run_controls(self, page_numbers, harness, markup="", *, reduced_motion=False):
         regions = []
         for number in page_numbers:
             source = next((APP / "pages").glob(f"p{number}-*.apx")).read_text(encoding="utf8")
-            regions.append(re.search(r"```html\n(.*?)\n```", source, re.S)[1])
+            region = re.search(r"```html\n(.*?)\n[ \t]*```", source, re.S)[1]
+            if number == "00006":
+                css = re.search(r"```css\n(.*?)\n\s*```", source, re.S)[1]
+                region = f'<style>{css}</style><div class="t-Region inv-pdf-review">{region}</div>'
+            regions.append(region)
         code = "\n".join((FILES / filename).read_text(encoding="utf8") for filename in ("invoice-editor.js", "invoice-monitor.js"))
         catalog = json.loads((ROOT / "source/invoice-catalog.json").read_text(encoding="utf8"))
         styles = (FILES / "invoice.css").read_text(encoding="utf8")
-        html = "<!doctype html><meta charset=utf-8><style>" + styles + "</style><body>" + markup + "".join(regions)
+        html = "<!doctype html><meta charset=utf-8><style>" + styles + "</style><body>" + global_markup() + markup + "".join(regions)
         html += "<script>const catalog=" + json.dumps(catalog) + ";\n" + code + "\n" + harness + "</script>"
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "controls.html"
             path.write_text(html, encoding="utf8")
-            run = subprocess.run([BROWSER, "--headless", "--disable-gpu", "--disable-background-networking",
+            motion = ["--force-prefers-reduced-motion"] if reduced_motion else []
+            run = subprocess.run([BROWSER, "--headless", "--disable-gpu", "--disable-background-networking", *motion,
                                   "--no-first-run", "--window-size=1447,1018", "--user-data-dir=" + str(Path(temp) / "profile"),
                                   "--dump-dom", "--virtual-time-budget=4000", path.as_uri()],
                                  capture_output=True, timeout=45)
             result = re.search(rb'<body data-outcome="([^"]+)"', run.stdout)
-            self.assertEqual(result[1] if result else None, b"pass")
+            self.assertEqual(result[1] if result else None, b"pass", result[1].decode() if result else None)

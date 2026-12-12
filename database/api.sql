@@ -1,18 +1,61 @@
 create or replace package inv_catalog authid definer as
+ function default_prefix return varchar2;
  function current_id return number;
  procedure save_template(p_definition clob,p_id out number);
+ procedure save_template(p_definition clob,p_id out number,p_previous_id number);
+ procedure ensure_prefix(p_version_id number);
 end;
 /
 create or replace package body inv_catalog as
- function current_id return number is v_id number;
+ function default_prefix return varchar2 is v_prefix inv_route.prefix%type;
  begin
-  select max(version_id) keep(dense_rank last order by version_no) into v_id from inv_template;
+  select min(r.prefix) keep(dense_rank first order by
+         case when r.prefix=s.source_prefix||'billing/' then 0 else 1 end)
+   into v_prefix from inv_route r cross join inv_settings s
+   where s.id=1 and r.prefix<>s.source_prefix and substr(r.prefix,1,length(s.source_prefix))=s.source_prefix;
+  return v_prefix;
+ end;
+ procedure ensure_prefix(p_version_id number) is
+  v_base inv_settings.object_base_url%type; v_prefix inv_route.prefix%type; v_url varchar2(4000);
+ begin
+  select s.object_base_url,r.prefix into v_base,v_prefix from inv_settings s cross join inv_route r
+   where s.id=1 and r.version_id=p_version_id and r.prefix<>s.source_prefix
+     and substr(r.prefix,1,length(s.source_prefix))=s.source_prefix;
+  if v_base is null then raise_application_error(-20022,'The source bucket has not been configured.'); end if;
+  v_url:=v_base||replace(utl_url.escape(v_prefix,true,'AL32UTF8'),'%2F','/');
+  execute immediate q'~declare r dbms_cloud_types.resp; code number; uri varchar2(4000):=:url; begin
+    begin
+      r:=dbms_cloud.send_request(credential_name=>'OCI$RESOURCE_PRINCIPAL',uri=>uri,method=>'PUT',
+        headers=>'{"Content-Type":"application/x-directory","If-None-Match":"*"}',body=>empty_blob());
+      code:=dbms_cloud.get_response_status_code(r);
+    exception when others then
+      if sqlcode=-20412 then code:=412;
+      elsif sqlcode=-20404 then code:=404;
+      else raise;
+      end if;
+    end;
+    if code=404 then
+      r:=dbms_cloud.send_request(credential_name=>'OCI$RESOURCE_PRINCIPAL',uri=>uri,method=>'HEAD');
+      code:=dbms_cloud.get_response_status_code(r);
+    end if;
+    if code not in (200,201,412) then raise_application_error(-20022,'Could not create the template folder.'); end if;
+   end;~' using v_url;
+ end;
+ function current_id return number is
+  v_id number; v_prefix inv_route.prefix%type:=default_prefix();
+ begin
+  select max(version_id) into v_id from inv_route where prefix=v_prefix;
   return v_id;
  end;
  procedure save_template(p_definition clob,p_id out number) is
+ begin
+  save_template(p_definition,p_id,current_id());
+ end;
+ procedure save_template(p_definition clob,p_id out number,p_previous_id number) is
   obj json_object_t; fields json_array_t; field json_object_t; labels json_array_t;
   nm varchar2(100); ver number; k varchar2(64); typ varchar2(12); fmt varchar2(12);
-  v_label varchar2(200); v_required number; v_lock number; v_valid number; v_payload clob; v_existing clob;
+  v_label varchar2(200); v_required number; v_valid number; v_payload clob; v_existing clob;
+  v_root inv_settings.source_prefix%type; v_slug varchar2(100); v_count number;
  begin
   savepoint save_catalog;
   if p_definition is null or dbms_lob.getlength(p_definition)>250000 then
@@ -26,11 +69,24 @@ create or replace package body inv_catalog as
   obj.remove('version');
   obj.put('name',nm);
   v_payload:=obj.to_clob();
-  select id into v_lock from inv_settings where id=1 for update;
-  p_id:=current_id();
-  if p_id is not null then
-   select definition into v_existing from inv_template where version_id=p_id;
-   if dbms_lob.compare(v_existing,v_payload)=0 then return; end if;
+  select source_prefix into v_root from inv_settings where id=1 for update;
+  select count(*) into v_count from inv_route r join inv_template t on t.version_id=r.version_id
+   where lower(t.name)=lower(nm) and (p_previous_id is null or r.version_id<>p_previous_id);
+  if v_count>0 then raise_application_error(-20011,'A template with this name already exists.'); end if;
+  if p_previous_id is null then
+   v_slug:=trim(both '-' from regexp_replace(lower(nm),'[^a-z0-9]+','-',1,0,'c'));
+   if v_slug is null or lengthb(v_root)+lengthb(v_slug)+1>512 then
+    raise_application_error(-20004,'Choose a name containing letters A–Z or digits that fits in the source path.');
+   end if;
+   select count(*) into v_count from inv_route where prefix<>v_root and
+    (substr(prefix,1,length(v_root||v_slug||'/'))=v_root||v_slug||'/'
+     or substr(v_root||v_slug||'/',1,length(prefix))=prefix);
+   if v_count>0 then raise_application_error(-20005,'This source folder already has a template.'); end if;
+  else
+   select count(*) into v_count from inv_route where version_id=p_previous_id;
+   if v_count=0 then raise_application_error(-20011,'The template has changed. Reload it before saving.'); end if;
+   select definition into v_existing from inv_template where version_id=p_previous_id;
+   if dbms_lob.compare(v_existing,v_payload)=0 then p_id:=p_previous_id; return; end if;
   end if;
   select nvl(max(version_no),0)+1 into ver from inv_template;
   insert into inv_template(name,version_no,definition) values(nm,ver,v_payload) returning version_id into p_id;
@@ -44,6 +100,9 @@ create or replace package body inv_catalog as
    if field.has('currency') and (typ<>'currency' or not field.get('currency').is_string
       or field.get_string('currency') is null or not regexp_like(field.get_string('currency'),'^[A-Z]{3}$','c')) then
     raise_application_error(-20011,'Use a three-letter currency code for currency fields.'); end if;
+   if field.has('definition') and (not field.get('definition').is_string
+      or length(field.get_string('definition'))>1000) then
+    raise_application_error(-20011,'Each field description must be text up to 1,000 characters.'); end if;
    for j in 0..labels.get_size-1 loop
     if not labels.get(j).is_string or trim(labels.get_string(j)) is null or length(labels.get_string(j))>100 then
      raise_application_error(-20011,'Each extraction label must contain 1 to 100 characters.'); end if;
@@ -52,6 +111,11 @@ create or replace package body inv_catalog as
    v_required:=case when field.get_string('applicability')='required' then 1 else 0 end;
    insert into inv_field values(p_id,k,v_label,typ,v_required);
   end loop;
+  if p_previous_id is null then
+   insert into inv_route(prefix,version_id,target_key) values(v_root||v_slug||'/',p_id,'FACTURAS');
+  else
+   update inv_route set version_id=p_id where version_id=p_previous_id;
+  end if;
  exception when others then
   rollback to save_catalog;
   raise;
@@ -72,16 +136,23 @@ end;
 /
 create or replace package body inv_ingest as
  procedure open_batch(p_key varchar2,p_etag varchar2,p_version varchar2,p_id out number,p_generation out number,p_definition out clob) is
+  v_prefix inv_route.prefix%type; v_version inv_route.version_id%type; v_target inv_route.target_key%type;
  begin
   begin
    select batch_id into p_id from inv_batch where object_key=p_key and ((p_version is not null and source_version=p_version) or (p_version is null and source_version is null and etag=p_etag));
   exception when no_data_found then
    begin
+    select r.prefix,r.version_id,r.target_key into v_prefix,v_version,v_target from inv_route r
+     where r.prefix=(select max(m.prefix) keep (dense_rank last order by length(m.prefix))
+       from inv_route m cross join inv_settings s
+       where s.id=1 and m.prefix<>s.source_prefix and substr(m.prefix,1,length(s.source_prefix))=s.source_prefix
+        and substr(p_key,1,length(m.prefix))=m.prefix)
+     for update of r.version_id;
     insert into inv_batch(object_key,etag,source_version,route_prefix,version_id,target_key)
-    select p_key,p_etag,p_version,prefix,inv_catalog.current_id(),target_key from inv_route
-     where substr(p_key,1,length(prefix))=prefix;
-    if sql%rowcount=0 then p_id:=null; return; end if;
-   exception when dup_val_on_index then null;
+     values(p_key,p_etag,p_version,v_prefix,v_version,v_target);
+   exception
+    when no_data_found then p_id:=null; return;
+    when dup_val_on_index then null;
    end;
    select batch_id into p_id from inv_batch where object_key=p_key and ((p_version is not null and source_version=p_version) or (p_version is null and source_version is null and etag=p_etag));
   end;
@@ -178,7 +249,7 @@ create or replace package body inv_ingest as
    where d.batch_id=p_batch and r.generation=p_generation;
   select count(*) into v_review from inv_result x join inv_run r on r.run_id=x.run_id join inv_document d on d.document_id=r.document_id
    join inv_field f on f.version_id=x.version_id and f.field_key=x.field_key where d.batch_id=p_batch and r.generation=p_generation
-   and (x.status in ('ambiguous','invalid') or (f.required_flag=1 and x.status='absent'));
+   and (x.method='genai' or x.status in ('ambiguous','invalid') or (f.required_flag=1 and x.status='absent'));
   update inv_batch set expected_docs=p_expected,error_code=p_error,
    state=case when p_error is not null or p_expected=0 then 'ERROR' when v_count<>p_expected then 'RUNNING'
               when v_errors+v_review>0 then 'REVIEW' else 'DONE' end
@@ -189,10 +260,12 @@ end;
 create or replace package inv_ui authid definer as
  function permitted(p_level varchar2) return number;
  procedure save_template(p_definition clob,p_id out number);
- procedure register_target(p_key varchar2,p_title varchar2);
- procedure set_route(p_prefix varchar2,p_target varchar2,p_previous varchar2 default null);
+ procedure save_template(p_definition clob,p_id out number,p_previous_id number);
  procedure approve(p_result number,p_last_review number,p_value varchar2,p_reason varchar2);
+ procedure review_direct(p_test varchar2,p_field varchar2,p_decision varchar2,p_value varchar2,p_reason varchar2);
+ procedure delete_template(p_id number);
  procedure retry_batch(p_batch number);
+ procedure hide_execution(p_source varchar2,p_id varchar2);
 end;
 /
 create or replace package body inv_ui as
@@ -206,35 +279,60 @@ create or replace package body inv_ui as
  begin
   if permitted(p_level)=0 then raise_application_error(-20003,'You do not have permission to perform this action.'); end if;
  end;
+ procedure hide_execution(p_source varchar2,p_id varchar2) is
+  v_actor inv_pdf_test.actor%type:=upper(sys_context('APEX$SESSION','APP_USER'));
+  v_batch_id inv_batch.batch_id%type;
+ begin
+  require_permission('ADMIN');
+  if p_source='Batch' and regexp_like(p_id,'^[0-9]{1,38}$','c') then
+   v_batch_id:=to_number(p_id);
+   update inv_batch set history_hidden_at=coalesce(history_hidden_at,systimestamp),
+    history_hidden_by=coalesce(history_hidden_by,v_actor) where batch_id=v_batch_id;
+  elsif p_source='Direct' and regexp_like(p_id,'^[0-9a-f]{32}$','c') then
+   update inv_pdf_test set history_hidden_at=coalesce(history_hidden_at,systimestamp),
+    history_hidden_by=coalesce(history_hidden_by,v_actor) where test_id=p_id and actor=v_actor;
+  else
+   raise_application_error(-20011,'Choose a valid execution.');
+  end if;
+  if sql%rowcount=0 then raise_application_error(-20011,'This execution is no longer available.'); end if;
+ end;
  procedure save_template(p_definition clob,p_id out number) is
  begin
-  require_permission('ADMIN');
-  inv_catalog.save_template(p_definition,p_id);
+  save_template(p_definition,p_id,inv_catalog.current_id());
  end;
- procedure register_target(p_key varchar2,p_title varchar2) is
+ procedure save_template(p_definition clob,p_id out number,p_previous_id number) is
  begin
+  savepoint save_template_with_prefix;
   require_permission('ADMIN');
-  if p_key is null or not regexp_like(p_key,'^[A-Z][A-Z0-9_]{0,63}$','c') or trim(p_title) is null then
-   raise_application_error(-20013,'Enter a destination title and a key of up to 64 characters. Start the key with an uppercase letter and use only uppercase letters, digits, or underscores.'); end if;
-  merge into inv_target t using(select p_key k from dual) s on(t.target_key=s.k)
-   when matched then update set title=trim(p_title) when not matched then insert values(p_key,trim(p_title));
+  inv_catalog.save_template(p_definition,p_id,p_previous_id);
+  if p_previous_id is null then inv_catalog.ensure_prefix(p_id); end if;
+ exception when others then
+  rollback to save_template_with_prefix;
+  raise;
  end;
- procedure set_route(p_prefix varchar2,p_target varchar2,p_previous varchar2 default null) is
-  v_root varchar2(512); v_other number; v_catalog number;
+ procedure delete_template(p_id number) is
+  v_root inv_settings.source_prefix%type;
+  v_used number;
+  referenced_version exception;
+  pragma exception_init(referenced_version,-2292);
  begin
   require_permission('ADMIN');
   select source_prefix into v_root from inv_settings where id=1 for update;
-  if p_prefix is null or substr(p_prefix,1,length(v_root))<>v_root or substr(p_prefix,-1)<>'/'
-     or instr(p_prefix,'..')>0 or instr(p_prefix,'//')>0 then raise_application_error(-20004,'Enter a folder prefix within the configured source folder.'); end if;
-  if p_previous is not null and p_previous<>p_prefix then delete from inv_route where prefix=p_previous; end if;
-  select count(*) into v_other from inv_route where prefix<>p_prefix and
-   (substr(prefix,1,length(p_prefix))=p_prefix or substr(p_prefix,1,length(prefix))=prefix);
-  if v_other>0 then raise_application_error(-20005,'The folder prefix overlaps another route.'); end if;
-  v_catalog:=inv_catalog.current_id();
-  if v_catalog is null then raise_application_error(-20011,'Save a template before configuring a route.'); end if;
-  merge into inv_route t using(select p_prefix prefix from dual) s on(t.prefix=s.prefix)
-   when matched then update set version_id=v_catalog,target_key=p_target
-   when not matched then insert(prefix,version_id,target_key) values(p_prefix,v_catalog,p_target);
+  delete from inv_route where version_id=p_id and prefix<>v_root and substr(prefix,1,length(v_root))=v_root;
+  if sql%rowcount=0 then raise_application_error(-20011,'The template has changed. Reload the list and try again.'); end if;
+  update inv_settings set templates_seeded=1 where id=1 and templates_seeded=0;
+  select count(*) into v_used from dual where
+   exists(select 1 from inv_batch where version_id=p_id) or
+   exists(select 1 from inv_pdf_test where version_id=p_id) or
+   exists(select 1 from inv_route where version_id=p_id);
+  if v_used=0 then
+   savepoint unused_template;
+   begin
+    delete from inv_field where version_id=p_id;
+    delete from inv_template where version_id=p_id;
+   exception when referenced_version then rollback to unused_template;
+   end;
+  end if;
  end;
  procedure approve(p_result number,p_last_review number,p_value varchar2,p_reason varchar2) is
   v_doc number; v_key varchar2(64); v_latest number; v_review number;
@@ -248,6 +346,41 @@ create or replace package body inv_ui as
    where r.document_id=v_doc and x.field_key=v_key;
   if p_result<>v_latest or v_review<>nvl(p_last_review,0) then raise_application_error(-20007,'This field has changed. Refresh the page before saving.'); end if;
   insert into inv_review(result_id,approved_value,reason,actor) values(p_result,trim(p_value),trim(p_reason),sys_context('APEX$SESSION','APP_USER'));
+ end;
+ procedure review_direct(p_test varchar2,p_field varchar2,p_decision varchar2,p_value varchar2,p_reason varchar2) is
+  v_id inv_pdf_test.test_id%type;
+  v_actor inv_pdf_test.actor%type:=upper(sys_context('APEX$SESSION','APP_USER'));
+  v_suggestion inv_direct_review.approved_value%type;
+  v_value inv_direct_review.approved_value%type;
+ begin
+  require_permission('REVIEW');
+  if p_decision is null or p_decision not in ('APPROVE','CORRECT') or
+     (p_decision='CORRECT' and (p_value is null or p_reason is null or
+       not regexp_like(p_value,'[^[:space:]]') or not regexp_like(p_reason,'[^[:space:]]') or
+       length(trim(p_value))>2000 or length(trim(p_reason))>500)) then
+   raise_application_error(-20006,'Enter both the corrected value and a reason.');
+  end if;
+  select test_id into v_id from inv_pdf_test
+   where test_id=p_test and actor=v_actor and state='DONE' and history_hidden_at is null for update;
+  select case when j.status='found' and j.method='genai' then coalesce(j.normalized,j.original) end
+   into v_suggestion
+   from inv_pdf_test p cross apply json_table(p.result_json,'$[*]' columns (
+    field_key varchar2(64) path '$.key', status varchar2(12) path '$.status', method varchar2(8) path '$.method',
+    normalized varchar2(2000 char) path '$.normalized', original varchar2(2000 char) path '$.original')) j
+   join inv_field f on f.version_id=p.version_id and f.field_key=j.field_key
+   where p.test_id=v_id and j.field_key=p_field and (j.method='genai' or j.status in ('ambiguous','invalid'))
+     and not exists (select 1 from inv_direct_review a where a.test_id=v_id and a.field_key=p_field);
+  if p_decision='APPROVE' then
+   if trim(v_suggestion) is null then raise_application_error(-20006,'Correct this field before saving.'); end if;
+   v_value:=v_suggestion;
+  else
+   v_value:=trim(p_value);
+  end if;
+  insert into inv_direct_review(test_id,field_key,decision,approved_value,reason,actor)
+   values(v_id,p_field,p_decision,v_value,case when p_decision='CORRECT' then trim(p_reason) end,v_actor);
+ exception
+  when no_data_found or dup_val_on_index then
+   raise_application_error(-20007,'This field is no longer pending review.');
  end;
  procedure retry_batch(p_batch number) is
   v_url varchar2(2048); v_generation number; v_payload varchar2(500);
@@ -268,6 +401,137 @@ create or replace package body inv_ui as
 end;
 /
 
+create or replace package inv_vision_settings authid definer as
+ function snapshot return varchar2;
+ function inventory return clob;
+ function models return sys.odcivarchar2list;
+ procedure save(p_enabled varchar2,p_model varchar2,p_confirm_external varchar2 default null);
+end;
+/
+create or replace package body inv_vision_settings as
+ function deployment_region return varchar2 is
+  v_region varchar2(24);
+ begin
+  select regexp_substr(object_base_url,'^https://objectstorage\.([a-z0-9-]+)\.',1,1,null,1)
+   into v_region from inv_settings where id=1;
+  return v_region;
+ exception when no_data_found then return null;
+ end;
+ function deployment_compartment return varchar2 is
+  v_compartment inv_settings.deployment_compartment_id%type;
+ begin
+  select deployment_compartment_id into v_compartment from inv_settings where id=1;
+  return v_compartment;
+ exception when no_data_found then return null;
+ end;
+ function setting(p_key varchar2) return varchar2 is v_value inv_extraction_setting.setting_value%type;
+ begin
+  select setting_value into v_value from inv_extraction_setting where setting_key=p_key;
+  return v_value;
+ exception when no_data_found then return null;
+ end;
+ function snapshot return varchar2 is
+ begin
+  return json_object('enabled' value nvl(setting('vision_enabled'),'N'),
+     'model' value setting('vision_model'),'compartment' value deployment_compartment(),
+     'region' value deployment_region());
+ end;
+ function inventory return clob is v_inventory clob;
+ begin
+  if inv_ui.permitted('ADMIN')<>1 then raise_application_error(-20003,'Access denied.'); end if;
+  select vision_model_inventory into v_inventory from inv_settings where id=1;
+  return v_inventory;
+ exception when no_data_found then return null;
+ end;
+ function models return sys.odcivarchar2list is
+  v_url varchar2(4000); v_body clob; v_models sys.odcivarchar2list;
+  v_region varchar2(24) := deployment_region();
+  v_compartment inv_settings.deployment_compartment_id%type := deployment_compartment();
+ begin
+  if inv_ui.permitted('ADMIN')<>1 then raise_application_error(-20003,'Access denied.'); end if;
+  if v_compartment is null or not regexp_like(v_compartment,'^ocid1\.(compartment|tenancy)\.oc1\.\.[a-z0-9]+$')
+     or v_region is null then
+   raise_application_error(-20028,'The deployment has no valid OCI model discovery scope.');
+  end if;
+  v_url:='https://generativeai.'||v_region||'.oci.oraclecloud.com/20231130/modelDiscovery'
+   ||'?compartmentId='||v_compartment||'&region='||v_region
+   ||'&capability=CHAT&servingMode=ON_DEMAND&modelAccess=HOSTED'
+   ||'&isDeprecated=false&isOnDemandRetired=false&limit=100';
+  execute immediate q'~declare r dbms_cloud_types.resp; begin
+    r:=dbms_cloud.send_request(credential_name=>'OCI$RESOURCE_PRINCIPAL',uri=>:url,method=>'GET');
+    if dbms_cloud.get_response_status_code(r)<>200 then
+      raise_application_error(-20028,'OCI model discovery is unavailable.');
+    end if;
+    :payload:=dbms_cloud.get_response_text(r);
+   end;~' using in v_url,out v_body;
+  select distinct m.model_id bulk collect into v_models
+    from json_table(v_body,'$.items[*]' columns(model_id varchar2(255) path '$.modelId',
+         model_access varchar2(12) path '$.modelAccess',
+         modalities clob format json path '$.modalitySupport',
+         availability clob format json path '$.availability')) m
+   where m.model_access='HOSTED' and m.model_id not like 'ocid1.%'
+     and regexp_like(m.model_id,'^[a-z][a-z0-9_-]*\.[a-zA-Z0-9._-]{1,200}$','c')
+     and json_exists(m.modalities,'$[*]?(@.input == "IMAGE" && @.output == "TEXT")')
+     and json_exists(m.availability,'$[*]?(@.region == $region && @.servingModes[*] == "ON_DEMAND")'
+                     passing v_region as "region")
+   order by m.model_id;
+  return v_models;
+ end;
+ procedure check_gemini is
+  v_url inv_settings.invoke_url%type; v_response clob; v_status varchar2(30);
+ begin
+  select invoke_url into v_url from inv_settings where id=1;
+  execute immediate q'~declare r dbms_cloud_types.resp; begin
+    r:=dbms_cloud.send_request(credential_name=>'OCI$RESOURCE_PRINCIPAL',uri=>:url,method=>'POST',
+      headers=>'{"Content-Type":"application/json","Fn-Invoke-Type":"sync"}',
+      body=>utl_raw.cast_to_raw('{"operation":"check_gemini_access"}'));
+    :payload:=dbms_cloud.get_response_text(r);
+   end;~' using in v_url,out v_response;
+  v_status:=json_value(v_response,'$.status');
+  if v_status='vision_access_denied' then
+   raise_application_error(-20030,'The OCI Function needs permission to use Gemini 2.5 Flash in this deployment.');
+  end if;
+  if nvl(v_status,'unavailable')<>'vision_ready' then
+   raise_application_error(-20031,'The OCI Function could not verify access to Gemini 2.5 Flash.');
+  end if;
+ end;
+ procedure save(p_enabled varchar2,p_model varchar2,p_confirm_external varchar2 default null) is
+  v_models sys.odcivarchar2list;
+  v_match boolean := false;
+  v_inventory clob;
+  v_available number;
+  procedure set_value(p_key varchar2,p_value varchar2) is
+  begin
+   if p_value is null then delete from inv_extraction_setting where setting_key=p_key; return; end if;
+   merge into inv_extraction_setting t using (select p_key k,p_value v from dual) s on (t.setting_key=s.k)
+    when matched then update set t.setting_value=s.v
+    when not matched then insert(setting_key,setting_value) values(s.k,s.v);
+  end;
+ begin
+  if inv_ui.permitted('ADMIN')<>1 then raise_application_error(-20003,'Access denied.'); end if;
+  if p_enabled is null or p_enabled not in ('Y','N') then raise_application_error(-20029,'Select a valid setting.'); end if;
+  if p_enabled='Y' and p_model='google.gemini-2.5-flash' then
+   if nvl(p_confirm_external,'N')<>'Y' then
+    raise_application_error(-20029,'Confirm that invoice page images may be sent to Google.');
+   end if;
+   v_inventory:=inventory();
+   select count(*) into v_available from dual where
+    json_exists(v_inventory,'$.models[*]?(@.id == "google.gemini-2.5-flash" && @.access == "PROXY")')
+    or json_exists(v_inventory,'$[*]?(@.id == "google.gemini-2.5-flash" && @.access == "PROXY")');
+   if v_available<>1 then raise_application_error(-20029,'Gemini 2.5 Flash is unavailable in this deployment.'); end if;
+   check_gemini();
+  elsif p_enabled='Y' then
+   v_models := models();
+   for i in 1..v_models.count loop
+    if v_models(i)=p_model then v_match:=true; exit; end if;
+   end loop;
+   if not v_match then raise_application_error(-20029,'Choose a hosted vision model available in this region.'); end if;
+  end if;
+  set_value('vision_model',p_model);
+  set_value('vision_enabled',p_enabled);
+ end;
+end;
+/
 create or replace view inv_v_batches as
  with samples as (
  select d.batch_id,r.generation,count(*) processed_docs,count(r.error_code) error_docs,
@@ -282,8 +546,10 @@ create or replace view inv_v_batches as
  nvl(p.processed_docs,0) processed_docs,nvl(p.error_docs,0) error_docs,
  greatest(0,b.expected_docs-nvl(p.processed_docs,0)) remaining_docs,
  case when b.state<>'RUNNING' then 0 when p.elapsed_seconds>0 and p.processed_docs>0 then
- ceil(p.elapsed_seconds*greatest(0,b.expected_docs-p.processed_docs)/p.processed_docs) end eta_seconds
- from inv_batch b left join progress p on p.batch_id=b.batch_id and p.generation=b.generation where inv_ui.permitted('REVIEW')=1
+ ceil(p.elapsed_seconds*greatest(0,b.expected_docs-p.processed_docs)/p.processed_docs) end eta_seconds,
+ t.name template_name,b.history_hidden_at
+ from inv_batch b join inv_template t on t.version_id=b.version_id
+ left join progress p on p.batch_id=b.batch_id and p.generation=b.generation where inv_ui.permitted('REVIEW')=1
 /
 create or replace view inv_v_results as
  with last_result as (
@@ -298,30 +564,34 @@ create or replace view inv_v_results as
  x.page_no,x.method,x.evidence,x.amount,x.currency_code,x.status,a.review_id,a.reason,a.actor,a.approved_value,
  coalesce(a.approved_value,x.normalized_text) effective_value,
  case when a.review_id is not null and a.result_id<>x.result_id and decode(a.approved_value,x.normalized_text,1,0)=0 then 'DISCREPANCIA'
-      when a.review_id is not null then 'APROBADO' when x.status in ('ambiguous','invalid') or (x.status='absent' and f.required_flag=1) then 'REVISAR'
+      when a.review_id is not null then 'APROBADO' when x.method='genai' or x.status in ('ambiguous','invalid') or (x.status='absent' and f.required_flag=1) then 'REVISAR'
       else 'LEIDO' end review_state
  from last_result x join inv_field f on f.version_id=x.version_id and f.field_key=x.field_key
  left join last_review a on a.document_id=x.document_id and a.field_key=x.field_key and a.seq=1
  where x.seq=1 and inv_ui.permitted('REVIEW')=1
 /
+create or replace view inv_v_active_templates as
+ select t.name,t.definition,t.version_id,r.prefix,
+  (select count(*) from inv_field f where f.version_id=t.version_id) field_count,
+  case when t.version_id=inv_catalog.current_id() then 1 else 0 end is_default
+ from inv_template t join inv_route r on r.version_id=t.version_id cross join inv_settings s
+ where s.id=1 and r.prefix<>s.source_prefix and substr(r.prefix,1,length(s.source_prefix))=s.source_prefix
+/
 create or replace view inv_v_templates as
- select t.name,t.definition from inv_template t where t.version_id=inv_catalog.current_id() and inv_ui.permitted('ADMIN')=1
-/
-create or replace view inv_v_routes as
- select r.prefix,t.name,r.target_key from inv_route r cross join inv_template t
- where t.version_id=inv_catalog.current_id() and inv_ui.permitted('ADMIN')=1
-/
-create or replace view inv_v_targets as
- select target_key,title from inv_target where inv_ui.permitted('ADMIN')=1
+ select name,definition,version_id,prefix,field_count from inv_v_active_templates where inv_ui.permitted('ADMIN')=1
 /
 create or replace view inv_v_documents as
  select d.batch_id,d.document_id,d.member_name,b.generation,r.error_code,coalesce(c.started_at,r.created_at) created_at,
  case when r.error_code is not null then 'ERROR'
-      when exists(select 1 from inv_result x join inv_field f on f.version_id=x.version_id and f.field_key=x.field_key
-            where x.run_id=r.run_id and (x.status in ('ambiguous','invalid') or (f.required_flag=1 and x.status='absent'))) then 'REVIEW'
+      when exists(select 1 from inv_v_results x where x.document_id=d.document_id and x.generation=b.generation
+            and x.review_state in ('REVISAR','DISCREPANCIA')) then 'REVIEW'
       when r.run_id is not null then 'DONE'
-      when c.started_at is not null then 'RUNNING' else 'PENDING' end state,c.finished_at
+      when c.started_at is not null then 'RUNNING' else 'PENDING' end state,c.finished_at,
+ t.name template_name,
+ (select count(*) from inv_result x where x.run_id=r.run_id and x.status='found') detected_fields,
+ (select count(*) from inv_field f where f.version_id=d.version_id) expected_fields
  from inv_document d join inv_batch b on b.batch_id=d.batch_id
+ join inv_template t on t.version_id=d.version_id
  left join inv_run r on r.document_id=d.document_id and r.generation=b.generation
  left join inv_doc_checkpoint c on c.document_id=d.document_id and c.generation=b.generation
  where inv_ui.permitted('REVIEW')=1

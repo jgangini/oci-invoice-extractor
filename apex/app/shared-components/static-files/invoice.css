@@ -102,11 +102,6 @@ html, body {overflow-x: clip;}
 .inv-page-controls {display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .75rem; max-width: 23rem;}
 .inv-field-controls:not([hidden]) {display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: .75rem; max-width: 29rem;}
 .inv-region-controls {max-width: 14rem;}
-.inv-review-controls label {gap: 0; border: 1px solid var(--inv-strong-line); border-radius: var(--inv-radius); background: var(--inv-surface);}
-.inv-review-controls label span {padding: .3rem .65rem 0; font-size: .72rem; font-weight: 500;}
-.inv-review-controls label select {width: 100%; min-height: 1.65rem; padding: 0 .55rem .2rem; border: 0; border-radius: 0 0 var(--inv-radius) var(--inv-radius); background: transparent;}
-.inv-review-controls label:focus-within {outline: 3px solid var(--inv-focus); outline-offset: 2px;}
-.inv-review-controls label select:focus-visible {outline: 0;}
 .inv-pane-nav {display: none;}
 .inv-split {display: grid; grid-template-columns: minmax(0, 1.14fr) minmax(0, .86fr); margin-block: 1rem;}
 .inv-console[data-kind="pdf"] .inv-split {border: 1px solid var(--inv-line); border-radius: var(--inv-radius); overflow: clip;}

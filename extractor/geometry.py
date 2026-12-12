@@ -144,3 +144,22 @@ def preview_pages(data, fields, ocr_pages):
                 remaining_fragments -= len(image[-1])
                 images.append(image)
     return images
+
+
+def vision_pages(data, preferred, limit=3):
+    images = []
+    with pdfium.PdfDocument(data) as doc:
+        numbers = dict.fromkeys([*preferred, *range(1, len(doc) + 1)])
+        for number in [n for n in numbers if 1 <= n <= len(doc)][:limit]:
+            try:
+                with closing(doc[number - 1]) as page:
+                    width, height = page.get_size()
+                    if min(width, height) <= 0 or not math.isfinite(width * height):
+                        continue
+                    with closing(page.render(scale=min(2.5, 1800 / max(width, height)))) as bitmap:
+                        image = _jpeg(bitmap)
+                    if image:
+                        images.append((number, image))
+            except (pdfium.PdfiumError, OverflowError, ValueError):
+                continue
+    return images

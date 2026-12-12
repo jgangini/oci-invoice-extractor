@@ -151,6 +151,22 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(fields[name]["visible_when"], {"field": "vault_mode", "equals": "existing"})
         self.assertEqual(manifest["pre_destroy"]["when"], {"field": "autonomous_database_mode", "equals": "existing"})
 
+    def test_iam_mode_is_selectable_and_preflight_does_not_certify_existing_grants(self):
+        manifest = json.loads((Path(__file__).resolve().parents[1] / "terraform/deploy-studio.json").read_text())
+        field = next(field for field in manifest["form"]["fields"] if field["name"] == "iam_policy_mode")
+        self.assertEqual(field["default"], "create")
+        self.assertEqual({option["value"] for option in field["options"]}, {"create", "existing"})
+        with self.assertRaisesRegex(preflight.InputError, "Use existing IAM policies"):
+            preflight.check_inputs({"inputs": {"network_mode": "new", "iam_policy_mode": "invalid"}})
+        with patch.object(preflight, "context_file", return_value={"inputs": {"iam_policy_mode": "existing"}}), \
+                patch.object(preflight, "check_inputs"), patch.dict(os.environ, {"DEPLOY_STUDIO_RESULT": "result.json"}), \
+                patch.object(Path, "write_text") as write:
+            self.assertEqual(preflight.main(), 0)
+            events = json.loads(write.call_args.args[0])["events"]
+            self.assertEqual([(event["name"], event["status"]) for event in events],
+                             [("Invoice Extractor", "passed"), ("Existing IAM policies", "warning")])
+            self.assertIn("Validate does not verify these grants", events[1]["message"])
+
     def test_networking_form_defaults_inventory_and_public_ipv4(self):
         manifest = json.loads((Path(__file__).resolve().parents[1] / "terraform/deploy-studio.json").read_text())
         fields = {field["name"]: field for field in manifest["form"]["fields"]}
@@ -234,7 +250,7 @@ class DeploymentTests(unittest.TestCase):
     def test_delivery_activates_only_after_the_function_probe(self):
         outputs = {**self.endpoint_outputs("test1.functions.us-chicago-1.oci.oraclecloud.com"),
                    "db_dsn": "fixture", "bucket_compartment_id": "target", "runtime_secret_ocid": "secret",
-                   "apex_base_url": "https://db.example/ords/apex"}
+                   "apex_base_url": "https://db.example/ords/apex", "deployment_compartment_id": "deployment"}
         context = {"region": "us-chicago-1", "deployment_id": "fixture", "terraform_outputs": outputs,
                    "inputs": {"apex_operator": "invoice_admin", "autonomous_database_mode": "existing", "bucket_mode": "existing"}}
         secrets = {"inputs": {"apex_operator_password": "synthetic", "autonomous_database_admin_password": "synthetic"}}
@@ -244,7 +260,8 @@ class DeploymentTests(unittest.TestCase):
               patch("deploy.hooks.admin_password.configure_admin_password"), patch("deploy.hooks.database_target.check_install_target"),
               patch.multiple(post_apply, context_file=Mock(side_effect=[context, secrets] * 2), config_for=Mock(),
                              read_password=Mock(), prepare_users=Mock(), enable_retry=Mock(), schema_session=MagicMock(),
-                             install_data=Mock(), create_workspace=Mock(), install_apex=Mock(),
+                             install_data=Mock(), record_vision_inventory=Mock(),
+                             create_workspace=Mock(), install_apex=Mock(),
                              delivery=flow.delivery, verify_function=flow.verify_function)):
             flow.verify_function.side_effect = RuntimeError("Function unavailable")
             with self.assertRaisesRegex(RuntimeError, "Function unavailable"):
@@ -255,6 +272,31 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(flow.mock_calls, [call.delivery(events.return_value, outputs, "target", False),
                                                call.verify_function(post_apply.config_for.return_value, outputs),
                                                call.delivery(events.return_value, outputs, "target", True)])
+
+    def test_inventory_records_only_visual_on_demand_models_in_the_deployment_region(self):
+        region = "us-ashburn-1"
+        image = [SimpleNamespace(input="IMAGE", output="TEXT")]
+        text = [SimpleNamespace(input="TEXT", output="TEXT")]
+
+        def model(key, access, inputs, mode, placement=region):
+            return SimpleNamespace(model_id=key, model_access=access, modality_support=inputs,
+                                   availability=[SimpleNamespace(region=placement, serving_modes=[mode])])
+
+        records = [model("google.gemini-test", "PROXY", image, "ON_DEMAND"),
+                   model("meta.vision-test", "HOSTED", image, "ON_DEMAND"),
+                   model("meta.text-test", "HOSTED", text, "ON_DEMAND"),
+                   model("meta.dedicated-test", "HOSTED", image, "DEDICATED"),
+                   model("meta.other", "HOSTED", image, "ON_DEMAND", "us-chicago-1")]
+        session = MagicMock()
+        with (patch("oci.generative_ai.GenerativeAiClient"),
+              patch("oci.pagination.list_call_get_all_results", return_value=SimpleNamespace(data=records)) as list_all):
+            post_apply.record_vision_inventory(session, {"region": region}, "deployment")
+        self.assertEqual(list_all.call_args.args[1], "deployment")
+        self.assertEqual(list_all.call_args.kwargs["serving_mode"], ["ON_DEMAND"])
+        bindings = session.cursor.return_value.__enter__.return_value.execute.call_args.kwargs
+        self.assertEqual(bindings["compartment"], "deployment")
+        self.assertEqual(json.loads(bindings["inventory"]), [{"id":"google.gemini-test","access":"PROXY"},
+                                                             {"id":"meta.vision-test","access":"HOSTED"}])
 
     def test_hook_returns_phase_and_safe_code_only_on_failure(self):
         with patch.dict(os.environ, {"DEPLOY_STUDIO_OUTPUT": "result.json"}), patch.object(

@@ -21,6 +21,45 @@ def _center(box):
     return (box[1] + box[3]) / 2
 
 
+def _nearby_value_boxes(fragments, anchor):
+    left, top, right, bottom = anchor
+    height = bottom - top
+    to_right = []
+    below = []
+    for text, box in fragments:
+        x0, y0, _, y1 = box
+        overlap = min(bottom, y1) - max(top, y0)
+        if 0 <= x0 - right <= 6 * height and overlap >= 0.5 * min(height, y1 - y0):
+            to_right.append((x0 - right, abs(_center(box) - _center(anchor)), text, box))
+        if 0 <= y0 - bottom <= 1.75 * height and abs(x0 - left) <= 1.5 * height:
+            below.append((y0 - bottom, abs(x0 - left), text, box))
+    # Only the first fragment in each direction can belong to the label. A
+    # second label blocks that direction instead of exposing its own value.
+    for candidates in (to_right, below):
+        if candidates:
+            nearest = min(candidate[:2] for candidate in candidates)
+            for distance, offset, text, box in candidates:
+                if (distance, offset) == nearest:
+                    yield text, box
+
+
+def nearby_values(ocr_page, matches_label, fold):
+    total, fragments = ocr_page
+    if total != len(fragments):
+        return
+    fragments = [(text, box) for text, box in fragments if box]
+    for label, anchor in fragments:
+        if not matches_label(label):
+            continue
+        if fold(label).strip().rstrip(":") == "total" and any(
+            fold(text).rstrip(".,:") in ("cant", "unitario")
+            and abs(_center(box) - _center(anchor)) <= anchor[3] - anchor[1]
+            for text, box in fragments
+        ):
+            continue
+        yield _nearby_value_boxes(fragments, anchor)
+
+
 def _rows(fragments, slope=0):
     def baseline(box):
         return _center(box) - slope * box[0]

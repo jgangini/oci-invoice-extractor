@@ -73,6 +73,15 @@ variable "existing_function_application_id" {
   type    = string
   default = ""
 }
+variable "iam_policy_mode" {
+  description = "Choose whether the new stack owns runtime policies or relies on existing grants."
+  type        = string
+  default     = "create"
+  validation {
+    condition     = contains(["create", "existing"], var.iam_policy_mode)
+    error_message = "Choose Create IAM policies or Use existing IAM policies."
+  }
+}
 variable "network_mode" {
   type    = string
   default = "new"
@@ -131,7 +140,7 @@ variable "access_cidrs" {
   }
 }
 variable "source_prefix" {
-  description = "The allowed source root. APEX routes can narrow it."
+  description = "The source root under which APEX creates one folder per template."
   type        = string
   default     = "source/"
   validation {

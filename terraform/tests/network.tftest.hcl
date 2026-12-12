@@ -195,7 +195,7 @@ run "runtime_policies_scope_actions_to_each_principal" {
   }
 
   assert {
-    condition = oci_identity_policy.delivery.statements == tolist([
+    condition = oci_identity_policy.delivery[0].statements == tolist([
       "Allow service cloudEvents to use fn-invocation in compartment id ocid1.compartment.oc1..deployment where target.function.id='ocid1.fnfunc.oc1.iad.extract'",
       "Allow any-user to use functions-family in compartment id ocid1.compartment.oc1..deployment where all { request.principal.type='fnfunc', request.principal.id='ocid1.fnfunc.oc1.iad.extract', target.function.id='ocid1.fnfunc.oc1.iad.extract', any {request.permission='FN_FUNCTION_READ', request.permission='FN_INVOCATION'} }",
       "Allow any-user to use fn-invocation in compartment id ocid1.compartment.oc1..deployment where all {request.principal.type='autonomousdatabase', request.principal.id='ocid1.autonomousdatabase.oc1.iad.invoices', target.function.id='ocid1.fnfunc.oc1.iad.extract'}",
@@ -205,19 +205,57 @@ run "runtime_policies_scope_actions_to_each_principal" {
 
   assert {
     condition = (
-      oci_identity_policy.source_objects.compartment_id == "ocid1.compartment.oc1..storage" &&
-      oci_identity_policy.source_objects.statements == tolist([
-        "Allow any-user to manage objects in compartment id ocid1.compartment.oc1..storage where all { target.bucket.name='private-uploads', target.object.name='incoming/*', any { all {request.principal.type='fnfunc', request.principal.id='ocid1.fnfunc.oc1.iad.extract', request.permission='OBJECT_READ'}, all {request.principal.type='autonomousdatabase', request.principal.id='ocid1.autonomousdatabase.oc1.iad.invoices', request.permission='OBJECT_CREATE'} }}",
+      oci_identity_policy.source_objects[0].compartment_id == "ocid1.compartment.oc1..storage" &&
+      oci_identity_policy.source_objects[0].statements == tolist([
+        "Allow any-user to manage objects in compartment id ocid1.compartment.oc1..storage where all { target.bucket.name='private-uploads', target.object.name='incoming/*', any { all {request.principal.type='fnfunc', request.principal.id='ocid1.fnfunc.oc1.iad.extract', request.permission='OBJECT_READ'}, all {request.principal.type='fnfunc', request.principal.id='ocid1.fnfunc.oc1.iad.extract', request.permission='OBJECT_CREATE', target.object.name='*/extracted/*'}, all {request.principal.type='autonomousdatabase', request.principal.id='ocid1.autonomousdatabase.oc1.iad.invoices', any {request.permission='OBJECT_CREATE', request.permission='OBJECT_READ'}} }}",
       ])
     )
-    error_message = "The bucket policy must allow only Function reads and ADB creates under the selected prefix in the actual bucket compartment."
+    error_message = "The bucket policy must scope the Function's creates to extracted objects and retain scoped source access for ADB."
   }
 
   assert {
-    condition = oci_identity_policy.runtime_secret.statements == tolist([
+    condition = (
+      contains(jsondecode(oci_events_rule.ingest.condition).data.resourceName, "incoming/*.zip") &&
+      contains(jsondecode(oci_events_rule.ingest.condition).data.resourceName, "incoming/*/original/*.zip") &&
+      contains(jsondecode(oci_events_rule.ingest.condition).data.resourceName, "incoming/*/original/*.pdf") &&
+      !contains(jsondecode(oci_events_rule.ingest.condition).data.resourceName, "incoming/*.pdf")
+    )
+    error_message = "Events must admit legacy ZIPs and PDF originals while excluding extracted PDFs."
+  }
+
+  assert {
+    condition = oci_identity_policy.runtime_secret[0].statements == tolist([
       "Allow any-user to read secret-bundles in compartment id ocid1.compartment.oc1..deployment where all {request.principal.type='fnfunc', request.principal.id='ocid1.fnfunc.oc1.iad.extract', target.secret.id='ocid1.vaultsecret.oc1.iad.runtime'}",
     ])
     error_message = "Only the extractor may read the runtime secret through this policy."
+  }
+}
+
+run "reuse_iam_policies_without_managing_them" {
+  command = plan
+
+  variables {
+    iam_policy_mode = "existing"
+    access_cidrs    = "0.0.0.0/0"
+  }
+
+  plan_options {
+    target = [oci_events_rule.ingest]
+  }
+
+  assert {
+    condition = (
+      length(oci_identity_policy.delivery) == 0 &&
+      length(oci_identity_policy.source_objects) == 0 &&
+      length(oci_identity_policy.runtime_secret) == 0 &&
+      length(data.oci_identity_region_subscriptions.tenancy) == 0
+    )
+    error_message = "The existing IAM mode must leave policies outside this stack's plan and state."
+  }
+
+  assert {
+    condition     = oci_events_rule.ingest.is_enabled == false
+    error_message = "Existing IAM mode must keep event delivery disabled until the installer probe passes."
   }
 }
 

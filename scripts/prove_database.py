@@ -42,7 +42,7 @@ def main():
     if not dsn.startswith("127.0.0.1:") or not dsn.endswith("/FREEPDB1"):
         raise ValueError("Requires disposable local FREEPDB1")
     event = json.loads((ROOT / "fixtures/object-create.json").read_text())
-    event["data"]["resourceName"] = "entrada/proof-" + uuid4().hex + ".zip"
+    event["data"]["resourceName"] = "entrada/billing/proof-" + uuid4().hex + ".zip"
     event["data"]["additionalDetails"]["eTag"] = "sample"
     cfg = dict(SOURCE_PREFIX="entrada/", BUCKET_NAME="invoices", OBJECT_NAMESPACE="demo")
     storage = SampleStorage(next((ROOT / ".source/test/4600").rglob("*.zip")))
@@ -54,13 +54,13 @@ def main():
         assert process(event, cfg, store, storage, None)["status"] == "ignored"
         store.worker.close()
         denied(fn.cursor(), "select * from inv_data.inv_result", {942,1031})
-        denied(fn.cursor(), "begin inv_data.inv_ui.register_target('TEST','X'); end;", {6550,1031})
+        denied(fn.cursor(), "declare v number; begin inv_data.inv_ui.save_template('{}',v,null); end;", {6550,1031})
     with oracledb.connect(user="INV_APEX", password=os.environ["INV_TEST_APEX_PASSWORD"], dsn=dsn) as db:
         c = db.cursor()
         denied(c, "update inv_data.inv_result set status='absent' where 1=0", {942,1031})
-        denied(c, "begin inv_data.inv_ui.register_target('TEST','X'); end;", {20003})
+        denied(c, "declare v number; begin inv_data.inv_ui.save_template('{}',v,null); end;", {20003})
         c.callproc("apex_session.create_session", [100, 1, "PROOF_REVIEWER"])
-        denied(c, "begin inv_data.inv_ui.register_target('TEST','X'); end;", {20003})
+        denied(c, "declare v number; begin inv_data.inv_ui.save_template('{}',v,null); end;", {20003})
         c.execute("select count(*),count(distinct document_id) from inv_data.inv_v_results where batch_id=:b", b=one["batch_id"])
         assert c.fetchone() == (1200,100)
         c.execute("select result_id,original_text from inv_data.inv_v_results where batch_id=:b and field_key='numero_factura' fetch first 1 row only", b=one["batch_id"])

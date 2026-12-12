@@ -3,12 +3,15 @@ data "oci_artifacts_container_image" "release" {
 }
 
 data "oci_identity_region_subscriptions" "tenancy" {
+  count      = local.create_iam_policies ? 1 : 0
   tenancy_id = var.tenancy_ocid
 }
 
 provider "oci" {
-  alias  = "identity"
-  region = one([for subscription in data.oci_identity_region_subscriptions.tenancy.region_subscriptions : subscription.region_name if subscription.is_home_region])
+  alias = "identity"
+  region = local.create_iam_policies ? one([
+    for subscription in data.oci_identity_region_subscriptions.tenancy[0].region_subscriptions : subscription.region_name if subscription.is_home_region
+  ]) : var.region
 }
 
 resource "oci_objectstorage_bucket" "invoices" {
@@ -23,6 +26,7 @@ resource "oci_objectstorage_bucket" "invoices" {
 
 locals {
   image                       = data.oci_artifacts_container_image.release
+  create_iam_policies         = var.iam_policy_mode == "create"
   create_function_application = var.function_application_mode == "new"
   function_application_id     = local.create_function_application ? oci_functions_application.invoices[0].id : var.existing_function_application_id
 }
@@ -70,7 +74,13 @@ resource "oci_functions_function" "extractor" {
   }
 }
 
+moved {
+  from = oci_identity_policy.delivery
+  to   = oci_identity_policy.delivery[0]
+}
+
 resource "oci_identity_policy" "delivery" {
+  count          = local.create_iam_policies ? 1 : 0
   provider       = oci.identity
   compartment_id = var.compartment_ocid
   name           = "${local.name}-delivery"
@@ -87,22 +97,35 @@ resource "oci_identity_policy" "delivery" {
   ]
 }
 
+moved {
+  from = oci_identity_policy.source_objects
+  to   = oci_identity_policy.source_objects[0]
+}
+
 resource "oci_identity_policy" "source_objects" {
+  count          = local.create_iam_policies ? 1 : 0
   provider       = oci.identity
   compartment_id = local.source_bucket.compartment_id
   name           = "${local.name}-source-objects"
-  description    = "Read invoices from Functions and create uploads from APEX under the selected prefix."
+  description    = "Read originals and create extracted PDFs from Functions. Upload and download originals from APEX."
   statements = [join(" ", [
     "Allow any-user to manage objects in compartment id ${local.source_bucket.compartment_id} where all {",
     "target.bucket.name='${local.source_bucket.name}', target.object.name='${var.source_prefix}*',",
     "any {",
     "all {request.principal.type='fnfunc', request.principal.id='${oci_functions_function.extractor.id}', request.permission='OBJECT_READ'},",
-    "all {request.principal.type='autonomousdatabase', request.principal.id='${local.database_id}', request.permission='OBJECT_CREATE'}",
+    "all {request.principal.type='fnfunc', request.principal.id='${oci_functions_function.extractor.id}', request.permission='OBJECT_CREATE', target.object.name='*/extracted/*'},",
+    "all {request.principal.type='autonomousdatabase', request.principal.id='${local.database_id}', any {request.permission='OBJECT_CREATE', request.permission='OBJECT_READ'}}",
     "}}",
   ])]
 }
 
+moved {
+  from = oci_identity_policy.runtime_secret
+  to   = oci_identity_policy.runtime_secret[0]
+}
+
 resource "oci_identity_policy" "runtime_secret" {
+  count          = local.create_iam_policies ? 1 : 0
   provider       = oci.identity
   compartment_id = var.compartment_ocid
   name           = "${local.name}-runtime-secret"
@@ -117,7 +140,11 @@ resource "oci_events_rule" "ingest" {
   condition = jsonencode({
     eventType = ["com.oraclecloud.objectstorage.createobject"]
     data = {
-      resourceName      = [for ext in ["zip", "ziP", "zIp", "zIP", "Zip", "ZiP", "ZIp", "ZIP"] : "${var.source_prefix}*.${ext}"]
+      resourceName = concat(
+        [for ext in ["zip", "ziP", "zIp", "zIP", "Zip", "ZiP", "ZIp", "ZIP"] : "${var.source_prefix}*.${ext}"],
+        [for ext in ["zip", "ziP", "zIp", "zIP", "Zip", "ZiP", "ZIp", "ZIP"] : "${var.source_prefix}*/original/*.${ext}"],
+        [for ext in ["pdf", "pdF", "pDf", "pDF", "Pdf", "PdF", "PDf", "PDF"] : "${var.source_prefix}*/original/*.${ext}"]
+      )
       additionalDetails = { bucketName = [local.source_bucket.name], namespace = [var.objectstorage_namespace] }
     }
   })

@@ -1,0 +1,280 @@
+page 11 (
+    name: Template fields
+    alias: TEMPLATE-FIELDS
+    title: Template fields
+    appearance {
+        pageTemplate: @/standard
+    }
+    security {
+        authorizationScheme: @admin
+        pageAccessProtection: argumentsMustHaveChecksum
+    }
+    javaScript {
+        fileUrls: #APP_FILES#invoice-editor.js?v=10
+        executeWhenPageLoads: InvoiceEditor.start();
+    }
+    css {
+        inline:
+        ```css
+        #invoice-field-editor {
+          max-inline-size: none;
+          margin-inline: 0;
+          --inv-ink: #292724;
+          --inv-secondary: #56514d;
+          --inv-muted: #56514d;
+          --inv-line: #e6e2de;
+          --inv-strong-line: #b9b2ac;
+          --inv-wash: #f7f5f3;
+          --inv-focus: #56514d;
+        }
+        #inv-template-detail { container-type: inline-size; }
+        #inv-template-detail .inv-template-name { max-inline-size: 28rem; }
+        #inv-template-detail .inv-toolbar {
+          align-items: center;
+          margin-block: 1.25rem .5rem;
+        }
+        .inv-fields-toolbar-actions { display: flex; gap: .375rem; }
+        #inv-fields {
+          display: grid;
+          align-content: start;
+          gap: .5rem;
+          min-inline-size: 0;
+          max-block-size: var(--inv-fields-height, calc(100dvh - 22rem));
+          padding: .375rem;
+          overscroll-behavior-y: contain;
+        }
+        #inv-fields:focus-visible { outline-offset: -2px; }
+        .inv-template-field {
+          position: relative;
+          min-inline-size: 0;
+          border: 1px solid var(--inv-line);
+          border-radius: var(--inv-radius);
+          background: var(--inv-surface);
+        }
+        .inv-template-field summary {
+          display: flex;
+          align-items: center;
+          gap: .75rem;
+          min-block-size: 3rem;
+          padding: .75rem 7.5rem .75rem 1rem;
+          color: var(--inv-ink);
+          font-size: .9375rem;
+          font-weight: 650;
+          overflow-wrap: anywhere;
+          cursor: pointer;
+        }
+        .inv-template-field summary:hover,
+        .inv-template-field details[open] summary { background: var(--inv-wash); }
+        .inv-template-field summary:focus-visible { outline-offset: -2px; }
+        .inv-template-field details[open] summary { border-block-end: 1px solid var(--inv-line); }
+        @media (prefers-reduced-motion: no-preference) {
+          #inv-fields { scroll-behavior: smooth; }
+          @supports selector(details::details-content) {
+            .inv-template-field details::details-content { content-visibility: visible; }
+            .inv-template-field-panel {
+              display: grid;
+              grid-template-rows: 0fr;
+              visibility: hidden;
+              transition: grid-template-rows 250ms cubic-bezier(.22, 1, .36, 1), visibility 250ms;
+            }
+            .inv-template-field details[open] .inv-template-field-panel { grid-template-rows: 1fr; visibility: visible; }
+            .inv-template-field details:not([open]) .inv-template-field-panel { interactivity: inert; }
+            .inv-template-field-panel > div { min-block-size: 0; overflow: clip; }
+          }
+        }
+        .inv-field-number { flex: none; color: var(--inv-secondary); font-variant-numeric: tabular-nums; }
+        .inv-template-field-actions {
+          position: absolute;
+          inset-block-start: .5rem;
+          inset-inline-end: .75rem;
+          display: flex;
+          gap: .375rem;
+        }
+        #invoice-field-editor .inv-template-field:not(:has(details[open])) .inv-field-save,
+        #invoice-field-editor .inv-template-field:has(details[open]) .inv-field-edit { display: none; }
+        #invoice-field-editor button.t-Button {
+          min-height: 2rem;
+          padding: .25rem .75rem;
+          border-radius: .25rem;
+          font-size: .75rem;
+        }
+        #invoice-field-editor button.t-Button--hot { background: #161513; border-color: #161513; color: #fff; }
+        #invoice-field-editor button.t-Button--hot:not(:disabled):hover { background: #3c3834; border-color: #3c3834; }
+        #invoice-field-editor button.t-Button--hot:disabled { opacity: .55; }
+        #invoice-field-editor .inv-template-field-actions button,
+        #invoice-field-editor #inv-toggle-fields {
+          display: inline-grid;
+          place-items: center;
+          inline-size: 2rem;
+          padding: 0;
+        }
+        #inv-toggle-fields[aria-expanded="false"] [data-collapse],
+        #inv-toggle-fields[aria-expanded="true"] [data-expand] { display: none; }
+        .inv-template-field-controls {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          align-items: start;
+          gap: .75rem 1rem;
+          padding: 1rem;
+        }
+        .inv-template-field-controls > :has(textarea) { grid-column: span 2; }
+        @container (max-width: 64rem) {
+          .inv-template-field-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .inv-template-field-controls > :has(textarea) { grid-column: auto; }
+        }
+        @container (max-width: 36rem) {
+          .inv-template-field-controls { grid-template-columns: minmax(0, 1fr); }
+        }
+        .inv-template-field-controls textarea {
+          min-block-size: 6rem;
+          font-weight: 450;
+          line-height: 1.5;
+        }
+        .inv-template-field-controls small {
+          color: var(--inv-secondary);
+          font-size: .8rem;
+          font-weight: 450;
+        }
+        #invoice-field-editor #inv-message { margin-block: 0 .5rem; }
+        #invoice-field-editor #inv-message:empty { margin-block: 0; }
+        ```
+    }
+    pageItem P11_TEMPLATE (
+        type: hidden
+        layout {
+            sequence: 10
+            slot: body
+        }
+        sessionState {
+            storage: request
+        }
+        security {
+            sessionStateProtection: checksumRequiredSessionLevel
+        }
+    )
+    region editor (
+        name: Template fields
+        type: staticContent
+        source {
+            htmlCode:
+```html
+<div id="invoice-field-editor" class="inv-console">
+  <template id="inv-template-back"><a href="f?p=&APP_ID.:4:&APP_SESSION." class="inv-header-back" aria-label="Back to Templates" title="Back to Templates"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></a></template>
+  <template id="inv-icon-remove"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></template>
+  <template id="inv-icon-edit"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L9.37 16.633a2 2 0 0 1-.845.505l-3.01.88a.5.5 0 0 1-.62-.62l.88-3.01a2 2 0 0 1 .506-.844z"/><path d="m15 5 3 3"/></svg></template>
+  <template id="inv-icon-save"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg></template>
+  <p id="inv-message" role="status" aria-live="polite">Loading template…</p>
+  <dialog id="inv-template-leave" class="inv-batch-dialog" data-review aria-labelledby="inv-template-leave-heading" aria-describedby="inv-template-leave-description">
+    <div class="inv-batch-dialog-body">
+      <h2 id="inv-template-leave-heading">Save changes before leaving?</h2>
+      <p id="inv-template-leave-description">Save the template to keep your changes.</p>
+      <div class="inv-review-actions">
+        <button type="button" class="t-Button" data-cancel autofocus>Cancel</button>
+        <button type="button" class="t-Button" data-discard>Discard changes</button>
+        <button type="button" class="t-Button t-Button--hot inv-template-leave-save" data-save>Save</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="inv-field-delete" class="inv-batch-dialog" data-review aria-labelledby="inv-field-delete-heading" aria-describedby="inv-field-delete-description">
+    <div class="inv-batch-dialog-body">
+      <h2 id="inv-field-delete-heading">Delete field?</h2>
+      <p id="inv-field-delete-description">Remove <strong data-field-name></strong> from this template? Save the template to apply the deletion.</p>
+      <div class="inv-review-actions">
+        <button type="button" class="t-Button" data-cancel autofocus>Cancel</button>
+        <button type="button" class="t-Button t-Button--hot" data-confirm>Delete</button>
+      </div>
+    </div>
+  </dialog>
+  <section id="inv-template-detail" aria-labelledby="inv-fields-title" hidden>
+    <label class="inv-template-name inv-inset-label"><span>Template name</span><input id="inv-name" maxlength="100" required></label>
+    <div class="inv-toolbar">
+      <h2 id="inv-fields-title">Fields</h2>
+      <div class="inv-fields-toolbar-actions">
+        <button type="button" id="inv-add" class="t-Button t-Button--hot">Add field</button>
+        <button type="button" id="inv-toggle-fields" class="t-Button" aria-label="Expand all fields" title="Expand all fields" aria-controls="inv-fields" aria-expanded="false"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path data-expand d="m7 10 5-5 5 5m-10 4 5 5 5-5"/><path data-collapse d="m7 5 5 5 5-5m-10 14 5-5 5 5"/></svg></button>
+      </div>
+    </div>
+    <div id="inv-fields" class="inv-scroll-frame" role="region" aria-labelledby="inv-fields-title" tabindex="0"></div>
+  </section>
+</div>
+```
+        }
+        layout {
+            sequence: 10
+            slot: body
+        }
+        appearance {
+            template: @/standard
+        }
+    )
+    button save_template (
+        buttonName: SAVE_TEMPLATE
+        label: Save
+        layout {
+            sequence: 20
+            region: @editor
+            slot: edit
+        }
+        appearance {
+            buttonTemplate: @/text
+            hot: true
+            cssClasses: inv-template-save
+        }
+        behavior {
+            action: definedByDynamicAction
+        }
+    )
+    process abrir (
+        name: ABRIR
+        type: executeCode
+        source {
+            plsqlCode:
+```plsql
+declare data_ clob; begin
+  select definition into data_ from inv_data.inv_v_templates
+    where version_id=to_number(apex_application.g_x01 default null on conversion error);
+  apex_json.open_object;
+  apex_json.write('definition',data_);
+  apex_json.close_object;
+exception when no_data_found then
+  raise_application_error(-20011,'The template has changed. Open it again from Templates.');
+end;
+```
+        }
+        execution {
+            sequence: 10
+            point: ajaxCallback
+        }
+    )
+    process guardar (
+        name: GUARDAR
+        type: executeCode
+        source {
+            plsqlCode:
+```plsql
+declare c clob; v number; begin
+  dbms_lob.createtemporary(c,true);
+  for i in 1..apex_application.g_f01.count loop
+    if dbms_lob.getlength(c) + length(apex_application.g_f01(i)) > 250000 then
+      raise_application_error(-20011,'The template exceeds 250,000 characters.');
+    end if;
+    c:=c || apex_application.g_f01(i);
+  end loop;
+  inv_data.inv_ui.save_template(c,v,to_number(apex_application.g_x01));
+  apex_json.open_object;
+  apex_json.write('id',to_char(v));
+  apex_json.write('editUrl',apex_page.get_url(
+    p_page=>11,p_clear_cache=>'11',p_items=>'P11_TEMPLATE',p_values=>to_char(v)
+  ));
+  apex_json.close_object;
+exception when dup_val_on_index then raise_application_error(-20011,'Each field key must be unique.');
+end;
+```
+        }
+        execution {
+            sequence: 10
+            point: ajaxCallback
+        }
+    )
+
+)

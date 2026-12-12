@@ -63,7 +63,7 @@ list navigation-menu (
     name: Navigation Menu
 
     entry home (
-        label: Batches
+        label: Monitoring
         icon {
             imageIconCssClasses: fa-home
         }
@@ -78,7 +78,7 @@ list navigation-menu (
     )
 
     entry probar-pdf (
-        label: Process Document
+        label: Direct Processing
         icon {
             imageIconCssClasses: fa-file-pdf-o
         }
@@ -88,24 +88,6 @@ list navigation-menu (
         link {
             target: {
                 page: 6
-            }
-        }
-        security {
-            authorizationScheme: @review
-        }
-    )
-
-    entry cargar-zip (
-        label: Upload a ZIP batch
-        icon {
-            imageIconCssClasses: fa-upload
-        }
-        layout {
-            sequence: 30
-        }
-        link {
-            target: {
-                page: 7
             }
         }
         security {
@@ -128,14 +110,17 @@ list navigation-menu (
         }
     )
 
-    entry rutas (
-        label: Routes
+    entry settings (
+        label: Settings
+        icon {
+            imageIconCssClasses: inv-settings-icon
+        }
         layout {
-            sequence: 50
+            sequence: 60
         }
         link {
             target: {
-                page: 5
+                page: 10
             }
         }
         security {

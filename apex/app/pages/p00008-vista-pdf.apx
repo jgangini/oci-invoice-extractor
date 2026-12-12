@@ -22,30 +22,71 @@ page 8 (
             sessionStateProtection: checksumRequiredSessionLevel
         }
     )
+    pageItem P8_BATCH_ID (
+        type: hidden
+        layout {
+            sequence: 20
+            slot: body
+        }
+        sessionState {
+            storage: request
+        }
+        security {
+            sessionStateProtection: checksumRequiredSessionLevel
+        }
+    )
     process archivo (
         name: Session file
         type: executeCode
         source {
             plsqlCode:
 ```plsql
-declare b blob; temp_name_ varchar2(4000); begin
-  select blob001,c002 into b,temp_name_ from apex_collections
-  where collection_name='INV_UI_TEST' and seq_id=1 and c001=:P8_TEST_ID;
-  if b is null then
-    select blob_content into b from apex_application_temp_files
-    where name=temp_name_ and application_id=:APP_ID;
+declare
+  b blob;
+  temp_name_ varchar2(4000);
+  filename_ varchar2(1020);
+  mime_ varchar2(32) := 'application/pdf';
+  extension_ varchar2(3) := 'pdf';
+  disposition_ varchar2(12) := 'inline';
+begin
+  if :REQUEST = 'DOWNLOAD_ZIP' then
+    inv_data.inv_upload.get_batch_zip(to_number(:P8_BATCH_ID default null on conversion error),filename_,b);
+    mime_ := 'application/zip';
+    extension_ := 'zip';
+    disposition_ := 'attachment';
+  elsif :REQUEST in ('VIEW_PDF','DOWNLOAD') then
+    inv_data.inv_upload.get_test_pdf(:P8_TEST_ID,filename_,b);
+    if b is null then
+      select blob001 into b from apex_collections
+       where collection_name='INV_UI_TEST' and seq_id=1 and c001=:P8_TEST_ID and blob001 is not null;
+    end if;
+    if :REQUEST = 'DOWNLOAD' then disposition_ := 'attachment'; end if;
+  else
+    select blob001,c002 into b,temp_name_ from apex_collections
+     where collection_name='INV_UI_TEST' and seq_id=1 and c001=:P8_TEST_ID;
+    if b is null then
+      select blob_content into b from apex_application_temp_files
+       where name=temp_name_ and application_id=:APP_ID;
+    end if;
   end if;
-  owa_util.mime_header('application/pdf',false);
+  owa_util.mime_header(mime_,false);
   htp.p('Cache-Control: private, no-store');
   htp.p('X-Content-Type-Options: nosniff');
-  htp.p('Content-Disposition: inline; filename="documento.pdf"');
+  htp.prn('Content-Disposition: ' || disposition_ || '; filename="document.' || extension_ || '"');
+  if filename_ is not null then
+    htp.prn('; filename*=UTF-8' || chr(39) || chr(39)
+      || replace(replace(utl_url.escape(filename_,true,'AL32UTF8'),chr(39),'%27'),'*','%2A'));
+  end if;
+  htp.p('');
   htp.p('Content-Length: ' || dbms_lob.getlength(b));
   owa_util.http_header_close; wpg_docload.download_file(b);
   apex_application.stop_apex_engine;
 exception when no_data_found then
   owa_util.status_line(404,'Not Found',false);
+  owa_util.mime_header('text/plain; charset=UTF-8',false);
   htp.p('Cache-Control: private, no-store');
   owa_util.http_header_close;
+  htp.p('The original file is unavailable.');
   apex_application.stop_apex_engine;
 end;
 ```

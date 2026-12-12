@@ -57,6 +57,95 @@ class FieldTests(unittest.TestCase):
         results = extract([(1, "native", "Paciente:\nFecha de emisión: 29/08/2024")], template)
         self.assertEqual([row["status"] for row in results], ["absent", "absent"])
 
+    def test_native_values_to_the_right_or_below_respect_cells(self):
+        template = {"fields": [field("issued", "date", "Fecha de emisión"),
+                               field("patient", "string", "Paciente")]}
+        cases = [
+            ("Fecha de emisión:\t29/08/2024\nPaciente:\tNombre de prueba", ("2024-08-29", "Nombre de prueba")),
+            ("Fecha de emisión\tPaciente\n29/08/2024\tNombre de prueba", ("2024-08-29", "Nombre de prueba")),
+            ("Fecha de emisión\tPaciente\n\tNombre de prueba", (None, "Nombre de prueba")),
+            ("Fecha de emisión\nPaciente\n\nNombre de prueba", (None, None)),
+        ]
+        for text, normalized in cases:
+            with self.subTest(text=text):
+                result = extract([(1, "native", text)], template)
+                self.assertEqual(tuple(item.get("normalized") for item in result), normalized)
+
+    def test_ocr_matches_the_value_position_regardless_of_fragment_order(self):
+        template = {"fields": [field("total", "currency", "Importe"),
+                               field("patient", "string", "Paciente")]}
+        fragments = [
+            ("COP 16.000", [.33, .12, .47, .15]),
+            ("Nombre de prueba", [.11, .30, .30, .34]),
+            ("Importe:", [.10, .12, .29, .15]),
+            ("Paciente", [.10, .25, .26, .28]),
+        ]
+        result = extract([(1, "ocr", "\n".join(text for text, _ in fragments))],
+                         template, {1: (len(fragments), fragments)})
+        self.assertEqual([item["normalized"] for item in result], ["16000", "Nombre de prueba"])
+        self.assertEqual([item["box"] for item in result], [fragments[0][1], fragments[1][1]])
+
+    def test_ocr_does_not_use_the_value_from_the_nearest_other_label(self):
+        template = {"fields": [field("issuer", "string", "Emisor"),
+                               field("patient", "string", "Paciente")]}
+        fragments = [
+            ("Emisor", [.10, .12, .20, .16]),
+            ("Paciente", [.24, .12, .36, .16]),
+            ("Nombre de prueba", [.40, .12, .55, .16]),
+            ("Texto de otra columna", [.51, .18, .70, .21]),
+        ]
+        result = extract([(1, "ocr", "\n".join(text for text, _ in fragments))],
+                         template, {1: (len(fragments), fragments)})
+        self.assertEqual(result[0]["status"], "absent")
+        self.assertEqual(result[1]["normalized"], "Nombre de prueba")
+
+    def test_ocr_does_not_fall_back_to_flat_order_when_geometry_is_wrong_or_truncated(self):
+        template = {"fields": [field("patient", "string", "Paciente")]}
+        fragments = [
+            ("Paciente:", [.10, .12, .20, .15]),
+            ("Texto de otra columna", [.51, .17, .70, .20]),
+            ("Nombre de prueba", [.11, .18, .30, .22]),
+        ]
+        text = "Paciente:\nTexto de otra columna"
+        for decoration in ((2, fragments[:2]), (4, fragments)):
+            with self.subTest(geometry=decoration):
+                result, = extract([(1, "ocr", text)], template, {1: decoration})
+                self.assertEqual(result["status"], "absent")
+
+    def test_ocr_prefers_a_valid_value_below_over_invalid_text_to_the_right(self):
+        template = {"fields": [field("issued", "date", "Fecha de emisión")]}
+        fragments = [
+            ("Fecha de emisión", [.10, .12, .25, .15]),
+            ("Texto", [.27, .12, .30, .15]),
+            ("29/08/2024", [.10, .17, .20, .20]),
+        ]
+        result, = extract([(1, "ocr", "Fecha de emisión\nTexto\n29/08/2024")],
+                          template, {1: (len(fragments), fragments)})
+        self.assertEqual(result["normalized"], "2024-08-29")
+
+    def test_ocr_returns_distinct_plausible_values_as_ambiguous(self):
+        template = {"fields": [field("issued", "date", "Fecha de emisión")]}
+        fragments = [
+            ("Fecha de emisión", [.10, .12, .25, .15]),
+            ("30/08/2024", [.27, .12, .37, .15]),
+            ("29/08/2024", [.10, .17, .20, .20]),
+        ]
+        result, = extract([(1, "ocr", "Fecha de emisión\n30/08/2024\n29/08/2024")],
+                          template, {1: (len(fragments), fragments)})
+        self.assertEqual(result["status"], "ambiguous")
+        self.assertNotIn("normalized", result)
+
+    def test_ocr_table_total_is_not_an_invoice_total(self):
+        template = {"fields": [field("total", "currency", "Total")]}
+        fragments = [
+            ("Unitario", [.55, .12, .64, .15]),
+            ("Total", [.72, .12, .80, .15]),
+            ("COP 1.020", [.72, .17, .80, .20]),
+        ]
+        result, = extract([(1, "ocr", "Unitario\nTotal\nCOP 1.020")],
+                          template, {1: (len(fragments), fragments)})
+        self.assertEqual(result["status"], "absent")
+
 
 class InputLimits(unittest.TestCase):
     def test_oversize_archive_and_member(self):

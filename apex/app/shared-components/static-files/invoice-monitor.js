@@ -5,7 +5,7 @@ globalThis.InvoiceMonitor = (() => {
     const pdfFormStates = {QUEUED: "processing", RUNNING: "processing", DONE: "reviewing", REVIEW: "reviewing"};
     const states = {QUEUED:"Queued",RUNNING:"Processing",DONE:"Complete",ERROR:"Error",REVIEW:"Needs review",
                     PENDING:"Pending",found:"Found",matched:"Found",valid:"Valid",ambiguous:"Ambiguous",absent:"Missing",invalid:"Invalid",
-                    text:"Text",ocr:"OCR",native:"PDF text"};
+                    text:"Text",ocr:"OCR",native:"PDF text",genai:"Generative AI",review:"Needs review",approved:"Approved"};
     const node = (tag, text) => {
         const el = document.createElement(tag);
         if (text !== undefined) el.textContent = text;
@@ -69,6 +69,21 @@ globalThis.InvoiceMonitor = (() => {
         } catch { return null; }
     }
 
+    function serviceTableBox(field, lines) {
+        if (field.METHOD !== "native" || field.STATUS !== "found" || !/^servicio \/ /i.test(field.EVIDENCE)) return null;
+        const services = field.ORIGINAL_TEXT?.split("; ") || [];
+        if (services.length < 2) return null;
+        const boxes = services.map(service => {
+            const matches = lines.filter(line => line.PAGE_NO === field.PAGE_NO && !Number(line.TEXT_TRUNCATED) &&
+                line.TEXT_VALUE?.trim() === service);
+            return matches.length === 1 ? boxFor(matches[0].EVIDENCE_BOX) : null;
+        });
+        if (boxes.includes(null) || boxes.some((box, index) => index > 0 && box[1] < boxes[index - 1][3])) return null;
+        if (Math.max(...boxes.map(box => box[0])) >= Math.min(...boxes.map(box => box[2]))) return null;
+        return [Math.min(...boxes.map(box => box[0])), boxes[0][1],
+            Math.max(...boxes.map(box => box[2])), boxes[boxes.length - 1][3]];
+    }
+
     function reviewControls(root, pages = []) {
         const toolbar = root.querySelector(".inv-page-controls");
         const selector = toolbar.querySelector(".inv-page-choice");
@@ -93,6 +108,8 @@ globalThis.InvoiceMonitor = (() => {
         return mark;
     }
 
+    const fieldStatus = field => field.REVIEW_STATE === "APROBADO" ? "approved" : field.METHOD === "genai" ? "review" : field.STATUS;
+
     function evidenceCard(field, index, hasBox, onClick) {
         const card = node("article"); card.className = "inv-match inv-ink-" + index % 6;
         const header = node("div"); header.className = "inv-match-header";
@@ -104,13 +121,14 @@ globalThis.InvoiceMonitor = (() => {
             title.addEventListener("click", onClick);
         }
         heading.append(title); header.append(heading); card.append(header);
-        if (field.STATUS) {
-            const tag = node("span", named(field.STATUS));
+        const status = fieldStatus(field);
+        if (status) {
+            const tag = node("span", named(status));
             tag.className = "inv-field-status";
-            tag.dataset.status = field.STATUS;
+            tag.dataset.status = status;
             header.append(tag);
         }
-        const value = field.NORMALIZED_TEXT ?? field.ORIGINAL_TEXT;
+        const value = field.EFFECTIVE_VALUE ?? field.NORMALIZED_TEXT ?? field.ORIGINAL_TEXT;
         if (value != null && value !== "") card.append(node("strong", value));
         const source = [field.METHOD && named(field.METHOD), field.PAGE_NO && "Page " + field.PAGE_NO].filter(Boolean).join(", ");
         if (source) card.append(node("small", source));
@@ -118,7 +136,7 @@ globalThis.InvoiceMonitor = (() => {
     }
 
     function fieldCount(fields) {
-        const found = fields.filter(field => field.STATUS === "found").length;
+        const found = fields.filter(field => field.STATUS === "found" || field.REVIEW_STATE === "APROBADO").length;
         return {text: fields.length + "/" + found, description: fields.length + " fields total, " + found + " found"};
     }
 
@@ -165,7 +183,7 @@ globalThis.InvoiceMonitor = (() => {
 
     function fieldRows(fields, name = "", status = "") {
         return fields.map((field, index) => ({field, index}))
-            .filter(({field}) => (!name || field.FIELD_KEY === name) && (!status || field.STATUS === status));
+            .filter(({field}) => (!name || field.FIELD_KEY === name) && (!status || fieldStatus(field) === status));
     }
 
     function spotlight(viewer, mask, caption, marker, field) {
@@ -219,15 +237,27 @@ globalThis.InvoiceMonitor = (() => {
         img.src = page.IMAGE_URL;
     }
 
-    function focusEvidenceMarker(preview, marker) {
+    function whenEvidenceReady(preview, marker, action, stillRelevant) {
+        if (!marker) return;
         if (!preview.inert) {
-            marker.focus();
+            action(marker);
             return;
         }
-        const active = document.activeElement;
         preview.querySelector("img")?.addEventListener("load", () => {
-            if (document.activeElement === active && marker.isConnected) marker.focus();
+            if (marker.isConnected && stillRelevant()) action(marker);
         }, {once:true});
+    }
+
+    function revealEvidenceMarker(preview, marker) {
+        if (preview.scrollHeight <= preview.clientHeight) return;
+        const top = preview.getBoundingClientRect().top + preview.clientTop;
+        const bounds = marker.getBoundingClientRect();
+        const above = bounds.top - top;
+        const below = bounds.bottom - top - preview.clientHeight;
+        const offset = above < 0 ? Math.min(0, Math.max(above, below)) : Math.max(0, Math.min(above, below));
+        const target = preview.scrollTop + offset;
+        const smooth = Math.abs(offset) > 1 && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+        preview.scrollTo({top:target, behavior:smooth ? "smooth" : "instant"});
     }
 
     function evidence(root, pages, templateFields, lines) {
@@ -241,7 +271,11 @@ globalThis.InvoiceMonitor = (() => {
         preview.replaceChildren(viewer);
         const results = root.querySelector(".inv-results");
         const heading = root.querySelector("#inv-campos");
-        const filters = fieldFilters(root, templateFields);
+        const locatedFields = templateFields.map(field => {
+            const box = boxFor(field.EVIDENCE_BOX) || serviceTableBox(field, lines);
+            return box ? {...field, EVIDENCE_BOX:box} : field;
+        });
+        const filters = fieldFilters(root, locatedFields);
         const filterControls = filters.name.closest(".inv-field-controls");
         const regionFilter = root.querySelector(".inv-region-filter");
         const regionControls = regionFilter.closest(".inv-region-controls");
@@ -301,7 +335,10 @@ globalThis.InvoiceMonitor = (() => {
         function previewRow(item, field) {
             item.card.onpointerenter = event => {
                 if (event.pointerType !== "mouse") return;
-                hovered = field; paintSpotlight();
+                hovered = field;
+                paintSpotlight();
+                whenEvidenceReady(preview, markers.get(field.FIELD_KEY), marker => revealEvidenceMarker(preview, marker),
+                    () => hovered === field);
             };
             item.card.onpointerleave = () => { hovered = undefined; paintSpotlight(); };
             previewFocus(item.button, field);
@@ -316,7 +353,7 @@ globalThis.InvoiceMonitor = (() => {
         }
 
         function renderLayer() {
-            const current = pageLayer(available.get(selector.value), layer.value, templateFields, lines);
+            const current = pageLayer(available.get(selector.value), layer.value, locatedFields, lines);
             const showText = layer.value === "ocr";
             filterControls.hidden = showText;
             regionControls.hidden = !showText;
@@ -335,7 +372,9 @@ globalThis.InvoiceMonitor = (() => {
                 const hasBox = boxFor(field.EVIDENCE_BOX) && available.has(String(field.PAGE_NO));
                 const item = evidenceCard(field, index, hasBox, () => {
                     highlight(field);
-                    focusEvidenceMarker(preview, markers.get(field.FIELD_KEY));
+                    const active = document.activeElement;
+                    whenEvidenceReady(preview, markers.get(field.FIELD_KEY), marker => marker.focus(),
+                        () => document.activeElement === active);
                 });
                 if (item.button) previewRow(item, field);
                 links.set(field.FIELD_KEY, item); results.append(item.card);
@@ -435,7 +474,7 @@ globalThis.InvoiceMonitor = (() => {
         });
     }
 
-    async function uploadPdf(file) {
+    async function uploadPdf(file, route) {
         const uploadId = crypto.randomUUID();
         const partSize = 384 * 1024;
         for (let offset = 0; offset < file.size; offset += partSize) {
@@ -446,6 +485,7 @@ globalThis.InvoiceMonitor = (() => {
                 x02: String(offset / partSize),
                 x04: file.name,
                 x05: end === file.size ? "Y" : "N",
+                x06: route,
                 f01: apex.server.chunk(encoded)
             }, {dataType: "json", timeout: 90000});
             if (end === file.size || !response?.received) return response;
@@ -456,19 +496,25 @@ globalThis.InvoiceMonitor = (() => {
 
     function pdfSubmission(root, setStatus, accepted, reset, renderReview) {
         const run = document.querySelector(".inv-pdf-run");
-        const label = run?.querySelector(".t-Button-label") ?? run;
         const inputRegion = run?.closest(".inv-pdf-input");
+        const route = inputRegion?.querySelector("#P6_ROUTE");
+        const title = inputRegion?.querySelector(".t-Region-title");
+        const back = root.querySelector(".inv-pdf-back-control").content.firstElementChild.cloneNode(true);
+        const exit = document.getElementById("inv-pdf-exit");
+        title?.before(back);
         let state = "idle", file;
 
         function syncRunButton() {
-            if (run) run.disabled = state !== "reviewing" && (state === "processing" || !file);
+            if (run) run.disabled = state !== "idle" || !file || !route?.value;
         }
 
         function setState(next) {
             state = next;
             inputRegion?.classList.toggle("is-processing", state === "processing");
             inputRegion?.classList.toggle("is-reviewing", state === "reviewing");
-            if (label) label.textContent = state === "reviewing" ? "New execution" : "Run extraction";
+            if (route) route.disabled = state !== "idle";
+            back.hidden = state !== "reviewing";
+            if (run) run.hidden = !back.hidden;
             syncRunButton();
         }
 
@@ -479,22 +525,29 @@ globalThis.InvoiceMonitor = (() => {
             setStatus(message, true);
         }
 
+        if (route) route.value = "";
+        route?.addEventListener("change", syncRunButton);
         syncRunButton();
+        back.addEventListener("click", () => exit.showModal());
+        exit.querySelector("[data-cancel]").addEventListener("click", () => exit.close());
+        exit.querySelector("[data-accept]").addEventListener("click", () => {
+            exit.close();
+            if (route) route.value = "";
+            setState("idle");
+            reset();
+            inputRegion?.querySelector(pdfInput)?.focus();
+        });
         run?.addEventListener("click", async () => {
-            if (run.disabled) return;
-            if (state === "reviewing") {
-                setState("idle");
-                reset();
-                inputRegion?.querySelector(pdfInput)?.focus();
-                return;
-            }
+            const prefix = route?.value;
+            if (run.disabled || !prefix) return;
             setState("processing");
             root.classList.add("is-visible");
-            renderReview({tracking: true}, {STAGE: "QUEUED", TEMPLATE_NAME: root.dataset.templateName});
-            setStatus("Submitting PDF for extraction…");
+            renderReview({tracking: true}, {STAGE: "QUEUED",
+                TEMPLATE_NAME: route.selectedOptions[0].text});
+            setStatus("Uploading the original PDF…");
             let response;
             try {
-                response = await uploadPdf(file);
+                response = await uploadPdf(file, prefix);
             } catch {
                 uploadFailed("The upload could not be confirmed. Reload the page to check its status before retrying.");
                 return;
@@ -523,12 +576,14 @@ globalThis.InvoiceMonitor = (() => {
 
     function pdfMonitor(root, setStatus) {
         const preview = root.querySelector(".inv-preview");
+        const fit = observeReviewSize();
         let selectedFile, tracking, submission;
 
         let dismissEvidence;
 
         function renderReview(result, row) {
             dismissEvidence = pdfResult(root, result, row);
+            fit?.();
         }
 
         function clearPreview(message) {
@@ -565,6 +620,23 @@ globalThis.InvoiceMonitor = (() => {
             setStatus("Choose a PDF and run extraction.");
         }
 
+        function observeReviewSize() {
+            const region = root.closest(".inv-pdf-review");
+            if (!region) return;
+            const split = root.querySelector(".inv-split");
+            const fit = () => {
+                if (!root.classList.contains("is-visible")) return;
+                split.style.setProperty("--inv-review-height", `max(10rem, ${invoiceScrollSpace(region, split)}px)`);
+            };
+            const observer = new ResizeObserver(fit);
+            for (const item of [document.querySelector(".inv-pdf-input"), root.querySelector(".inv-template-heading"),
+                root.querySelector(".inv-timeline"), root.querySelector(".inv-pane-nav"), document.getElementById("t_Footer")]) {
+                if (item) observer.observe(item);
+            }
+            window.addEventListener("resize", fit);
+            return fit;
+        }
+
         function start(update) {
             submission = pdfSubmission(root, setStatus, id => {
                 tracking = id;
@@ -579,6 +651,9 @@ globalThis.InvoiceMonitor = (() => {
                     selectFile(event.target.files?.[0]);
                 }
             }, true);
+            document.getElementById("P6_FILE_CONTAINER")?.addEventListener("click", event => {
+                if (event.target.closest(".a-FileDrop-remove")) selectFile(null);
+            }, true);
             update();
         }
 
@@ -588,13 +663,16 @@ globalThis.InvoiceMonitor = (() => {
             paused:() => tracking === null || Boolean(selectedFile),
             params:() => ({x01: tracking}),
             render(result, row) {
-                root.dataset.templateName = result.templateName || "";
                 submission.setState(pdfFormStates[row.STATE] || "idle");
                 root.classList.toggle("is-visible", Boolean(result.tracking));
                 renderReview(result, row);
-                const issue = row.ERROR_CODE === "dispatch_failed" ?
-                    "The extraction service did not accept the PDF. Run extraction again." : row.ERROR_CODE;
-                return [row.FILENAME, row.STATE ? named(row.STATE) : "Queued", issue];
+                const issue = row.ERROR_CODE === "upload_unconfirmed" ?
+                    "The upload could not be confirmed. Check the processing history before retrying." :
+                    row.ERROR_CODE === "dispatch_failed" ?
+                    "The extraction service did not accept the PDF." : row.ERROR_CODE;
+                const status = row.STATE === "QUEUED" ? "Waiting for Object Storage event" :
+                    row.STATE ? named(row.STATE) : "Queued";
+                return [row.FILENAME, status, issue];
             }
         };
     }

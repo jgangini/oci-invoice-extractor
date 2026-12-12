@@ -1,7 +1,7 @@
 page 1 (
-    name: Batches
+    name: Monitoring
     alias: LOTES
-    title: Batches
+    title: Monitoring
     appearance {
         pageTemplate: @/standard
     }
@@ -9,15 +9,603 @@ page 1 (
         authorizationScheme: @review
         pageAccessProtection: argumentsMustHaveChecksum
     }
+    javaScript {
+        executeWhenPageLoads:
+        ```javascript
+        (() => {
+          const region = document.querySelector(".inv-processing-history");
+          const search = document.getElementById("inv-execution-search");
+          const clearSearch = document.getElementById("inv-execution-clear");
+          const status = document.getElementById("inv-execution-status");
+          const searchItem = apex.item("P1_SEARCH");
+          const statusItem = apex.item("P1_STATUS");
+          const footer = document.getElementById("t_Footer");
+          const toolbar = search.closest(".inv-execution-filters");
+          region.querySelector(".t-Region-headerItems--buttons").append(toolbar);
+          const removeDialog = document.getElementById("inv-delete-execution");
+          const confirmRemove = removeDialog.querySelector("[data-confirm-delete]");
+          const cancelRemove = removeDialog.querySelector("[data-cancel-delete]");
+          const removeError = removeDialog.querySelector("[role=alert]");
+          let deleteKey = "";
+          const reviewDialog = document.getElementById("inv-direct-review-template").content.firstElementChild.cloneNode(true);
+          const approval = reviewDialog.querySelector("[data-approve]");
+          const correct = reviewDialog.querySelector("[data-correct]");
+          const correction = reviewDialog.querySelector("form");
+          const suggestion = reviewDialog.querySelector("[data-suggestion]");
+          const value = correction.elements.value;
+          const reason = correction.elements.reason;
+          const reviewError = reviewDialog.querySelector("[role=alert]");
+          const reviewButtons = [...reviewDialog.querySelectorAll("button")];
+          let activeReview, reviewChanged, restoreReport;
+          document.body.append(removeDialog, reviewDialog);
+          const fieldsDialog = invoiceFieldsDialog({
+            load: test => apex.server.process("LOAD_DIRECT_FIELDS", {x01: test}, {error() {}}),
+            canReview: field => field.REVIEW_STATE === "REVISAR",
+            review: openReview,
+            dismiss: () => {
+              if (!reviewChanged) return;
+              restoreReport = {test: reviewChanged, top: region.querySelector(".t-Report-tableWrap")?.scrollTop};
+              reviewChanged = null;
+              apex.region(region.id).refresh();
+            },
+          });
+
+          function editValue() {
+            correction.hidden = false;
+            approval.hidden = correct.hidden = true;
+            value.focus();
+          }
+
+          function openReview(field, test) {
+            activeReview = {field: field.FIELD_KEY, test};
+            reviewDialog.querySelector("h2").textContent = "Review " + field.LABEL;
+            suggestion.textContent = field.EFFECTIVE_VALUE ?? "";
+            suggestion.parentElement.hidden = !suggestion.textContent;
+            value.value = field.EFFECTIVE_VALUE ?? "";
+            reason.value = "";
+            reviewError.textContent = "";
+            correction.hidden = true;
+            approval.hidden = field.CAN_APPROVE !== 1;
+            correct.hidden = false;
+            reviewDialog.showModal();
+            if (approval.hidden) editValue();
+          }
+
+          async function saveReview(decision) {
+            if (reviewButtons[0].disabled) return;
+            const {field, test} = activeReview;
+            reviewButtons.forEach(button => { button.disabled = true; });
+            value.readOnly = reason.readOnly = true;
+            const correcting = decision === "CORRECT";
+            reviewError.textContent = "";
+            try {
+              const reply = await apex.server.process("SAVE_DIRECT_REVIEW", {x01: test, x02: field, x03: decision,
+                x04: correcting ? value.value : "", x05: correcting ? reason.value : ""}, {timeout: 20000, error() {}});
+              if (reply.code === "saved" || reply.code === "stale") {
+                reviewChanged = test;
+                reviewDialog.close();
+                fieldsDialog.reload(field, reply.code === "saved" ? "Field approved." : "This field is no longer pending review.");
+              } else {
+                reviewError.textContent = correcting ? "Enter a corrected value and a reason." : "Choose Correct to enter a value.";
+              }
+            } catch {
+              reviewError.textContent = "The review could not be saved. Try again.";
+            } finally {
+              value.readOnly = reason.readOnly = false;
+              reviewButtons.forEach(button => { button.disabled = false; });
+            }
+          }
+
+          reviewDialog.querySelector("[data-dialog-close]").addEventListener("click", () => reviewDialog.close());
+          reviewDialog.addEventListener("cancel", event => {
+            if (reviewButtons[0].disabled) event.preventDefault();
+          });
+          correct.addEventListener("click", editValue);
+          approval.addEventListener("click", () => saveReview("APPROVE"));
+          correction.addEventListener("submit", event => {
+            event.preventDefault();
+            if (correction.reportValidity()) saveReview("CORRECT");
+          });
+
+          function sizeReport() {
+            const report = region.querySelector(".t-Report-wrap");
+            if (!report) return;
+            invoiceTableScroll(report.querySelector(".t-Report-tableWrap"));
+            region.style.setProperty("--history-available-height", `max(10rem, ${invoiceScrollSpace(region, report)}px)`);
+          }
+
+          function annotate(cell, pattern) {
+            const path = cell.dataset.path;
+            const text = path ?? cell.textContent;
+            const display = path === undefined ? value => value : value => value.replaceAll("/", "/\n");
+            if (!pattern) {
+              if (path !== undefined || cell.querySelector("mark")) cell.textContent = display(text);
+              return;
+            }
+            const content = document.createDocumentFragment();
+            let cursor = 0;
+            for (const match of text.matchAll(pattern)) {
+              content.append(display(text.slice(cursor, match.index)));
+              const mark = document.createElement("mark");
+              mark.textContent = display(match[0]);
+              content.append(mark);
+              cursor = match.index + match[0].length;
+            }
+            content.append(display(text.slice(cursor)));
+            cell.replaceChildren(content);
+          }
+
+          function updateReport() {
+            const query = searchItem.getValue().trim();
+            const pattern = query ? new RegExp(query.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"), "gi") : null;
+            for (const cell of region.querySelectorAll(".inv-history-path, .inv-history-source, .inv-history-status, td[headers='TEMPLATE_NAME']")) {
+              annotate(cell, pattern);
+            }
+            sizeReport();
+            if (restoreReport) {
+              const {test, top} = restoreReport;
+              restoreReport = null;
+              const report = region.querySelector(".t-Report-tableWrap");
+              if (report && top != null) report.scrollTop = top;
+              const trigger = [...region.querySelectorAll("button[data-direct-test]")].find(button => button.dataset.directTest === test);
+              (trigger || search).focus({preventScroll: true});
+            }
+          }
+
+          function applyFilters() {
+            const query = search.value.trim();
+            syncClearButton();
+            if (query === searchItem.getValue() && status.value === statusItem.getValue()) return;
+            searchItem.setValue(query);
+            statusItem.setValue(status.value);
+            syncClearButton();
+            apex.region(region.id).refresh();
+          }
+
+          function syncClearButton() {
+            clearSearch.hidden = !search.value && !searchItem.getValue();
+          }
+
+          region.addEventListener("click", event => {
+            const direct = event.target.closest("button[data-direct-test]");
+            if (direct) {
+              fieldsDialog.open(direct.dataset.directTest, direct.dataset.filename);
+              return;
+            }
+            const button = event.target.closest("button[data-delete-execution]");
+            if (!button) return;
+            deleteKey = button.dataset.deleteExecution;
+            removeDialog.querySelector("[data-delete-name]").textContent = button.dataset.filename;
+            removeError.textContent = "";
+            removeDialog.showModal();
+          }, {capture: true});
+          cancelRemove.addEventListener("click", () => removeDialog.close());
+          removeDialog.addEventListener("cancel", event => {
+            if (confirmRemove.disabled) event.preventDefault();
+          });
+          confirmRemove.addEventListener("click", async () => {
+            const [source, id] = deleteKey.split(":");
+            confirmRemove.disabled = cancelRemove.disabled = true;
+            removeError.textContent = "";
+            try {
+              const response = await apex.server.process("HIDE_EXECUTION", {x01: source, x02: id},
+                {dataType: "json", error() {}});
+              if (!response.removed) {
+                removeError.textContent = "This execution could not be removed. Refresh the list and try again.";
+                return;
+              }
+              removeDialog.close();
+              search.focus();
+              apex.region(region.id).refresh();
+              apex.message.showPageSuccess("Execution removed from history.");
+            } catch {
+              removeError.textContent = "The execution could not be removed. Try again.";
+            } finally {
+              confirmRemove.disabled = cancelRemove.disabled = false;
+            }
+          });
+
+          search.value = searchItem.getValue();
+          status.value = statusItem.getValue();
+          syncClearButton();
+          search.addEventListener("input", syncClearButton);
+          clearSearch.addEventListener("click", () => {
+            search.value = "";
+            search.focus();
+            applyFilters();
+          });
+          status.addEventListener("change", applyFilters);
+          document.getElementById("inv-execution-apply").addEventListener("click", applyFilters);
+          search.addEventListener("search", applyFilters);
+          search.addEventListener("keydown", event => {
+            if (event.key !== "Enter" || event.isComposing) return;
+            event.preventDefault();
+            applyFilters();
+          });
+          apex.jQuery(region).on("apexafterrefresh", updateReport);
+          const observer = new ResizeObserver(sizeReport);
+          observer.observe(region.querySelector(".t-Region-header"));
+          if (footer) observer.observe(footer);
+          window.addEventListener("resize", sizeReport);
+          updateReport();
+        })();
+        ```
+    }
+    css {
+        inline:
+        ```css
+        .inv-processing-history {
+          --history-ink: var(--inv-neutral-ink);
+          --history-muted: var(--inv-neutral-muted);
+          --history-border: var(--inv-neutral-border);
+          --history-wash: var(--inv-neutral-wash);
+          --history-link: #075978;
+          border: 1px solid var(--history-border);
+          border-radius: .75rem;
+          box-shadow: none;
+        }
+        .inv-processing-history .t-Region-header {
+          background: transparent;
+          border-block-end: 1px solid var(--history-border);
+          flex-wrap: wrap;
+        }
+        .inv-processing-history .t-Region-headerItems--buttons {
+          min-inline-size: 0;
+          max-inline-size: 100%;
+          margin-inline-start: auto;
+        }
+        .inv-processing-history .t-Region-title {
+          color: var(--history-ink);
+          font-size: 1.125rem;
+          font-weight: 650;
+        }
+        .inv-processing-history .t-Report-wrap {
+          inline-size: 100%;
+          max-inline-size: 100%;
+          display: flex;
+          flex-direction: column;
+          max-block-size: var(--history-available-height, none);
+        }
+        .inv-processing-history .t-Report-wrap > :not(.t-Report-tableWrap) { flex: none; }
+        .inv-processing-history .t-Report-report {
+          inline-size: 100%;
+          min-inline-size: 49rem;
+          border-collapse: separate;
+          border-spacing: 0;
+          background: var(--ut-region-background-color, #fff);
+        }
+        .inv-processing-history .t-Report-report :is(th, td) {
+          padding: .75rem .875rem;
+          border: 0;
+          border-block-end: 1px solid var(--history-border);
+          color: var(--history-ink);
+          vertical-align: middle;
+        }
+        .inv-processing-history .t-Report-report th {
+          position: sticky;
+          inset-block-start: 0;
+          z-index: 1;
+          background: var(--history-wash);
+          color: var(--history-muted);
+          font-size: .8125rem;
+          font-weight: 650;
+        }
+        .inv-processing-history .t-Report-report th a { color: inherit; }
+        .inv-processing-history .t-Report-report th a:hover { color: var(--history-link); }
+        .inv-processing-history .t-Report-report td { font-size: .875rem; }
+        .inv-processing-history .t-Report-report tr:hover td,
+        .inv-processing-history .t-Report-report tr:focus-within td { background: var(--history-wash); }
+        .inv-processing-history .t-Report-report td[headers="FILE_NAME"] {
+          inline-size: 30%;
+          overflow-wrap: anywhere;
+        }
+        .inv-processing-history .inv-history-path { white-space: pre-wrap; }
+        .inv-processing-history .t-Report-report td[headers="TEMPLATE_NAME"] { overflow-wrap: anywhere; }
+        .inv-processing-history mark {
+          padding: 0;
+          background: #ffe26b;
+          color: #292724;
+        }
+        .inv-execution-filters {
+          display: flex;
+          align-items: center;
+          gap: .5rem;
+          max-inline-size: 100%;
+        }
+        .inv-execution-filter-action {
+          position: relative;
+          display: flex;
+          align-items: stretch;
+          min-inline-size: 0;
+        }
+        .inv-execution-filters :is(input, select) {
+          min-inline-size: 0;
+          block-size: 2rem;
+          padding: .25rem .625rem;
+          border: 1px solid #b9b2ac;
+          border-radius: .25rem;
+          background: #fff;
+          color: #292724;
+          font: inherit;
+        }
+        .inv-execution-filters input {
+          inline-size: min(16rem, 42vw);
+        }
+        .inv-execution-filter-action input {
+          padding-inline-end: 2rem;
+          border-start-end-radius: 0;
+          border-end-end-radius: 0;
+        }
+        .inv-execution-filter-action input::-webkit-search-cancel-button { display: none; }
+        .inv-execution-clear {
+          position: absolute;
+          inset-block: 1px;
+          inset-inline-end: calc(2rem + 1px);
+          display: grid;
+          place-items: center;
+          inline-size: 1.75rem;
+          padding: 0;
+          border: 0;
+          background: transparent;
+          color: #56514d;
+          cursor: pointer;
+        }
+        .inv-execution-clear[hidden] { display: none; }
+        .inv-execution-clear:hover { background: #f7f5f3; }
+        .inv-execution-filter-action .t-Button {
+          display: inline-grid;
+          place-items: center;
+          flex: 0 0 2rem;
+          block-size: 2rem;
+          padding: 0;
+          margin: 0;
+          border-start-start-radius: 0;
+          border-end-start-radius: 0;
+        }
+        .inv-processing-history .t-Report-report td:is([headers="DOCUMENTS"], [headers="CREATED_AT"]) {
+          white-space: nowrap;
+          font-variant-numeric: tabular-nums;
+        }
+        .inv-processing-history .t-Report-report td[headers="ROW_NO"] {
+          color: var(--history-muted);
+          font-variant-numeric: tabular-nums;
+        }
+        .inv-processing-history .t-Report-report td[headers="ACTIONS"] { inline-size: 1%; }
+        .inv-history-actions { display: inline-flex; vertical-align: middle; gap: .375rem; }
+        .inv-processing-history .inv-history-action {
+          display: inline-grid;
+          place-items: center;
+          inline-size: 2.25rem;
+          block-size: 2.25rem;
+          padding: 0;
+          border: 1px solid var(--history-border);
+          border-radius: .375rem;
+          background: #fff;
+          color: var(--history-ink);
+        }
+        .inv-processing-history :is(a, button).inv-history-action:hover {
+          background: var(--history-wash);
+          border-color: #b9b2ac;
+        }
+        .inv-processing-history button.inv-history-action { cursor: pointer; }
+        #inv-delete-execution {
+          inline-size: min(29rem, calc(100% - 2rem));
+          padding: 1.25rem;
+          color: #292724;
+          border: 1px solid #e6e2de;
+          border-radius: .75rem;
+          box-shadow: 0 16px 48px rgb(27 23 19 / .24);
+        }
+        #inv-delete-execution::backdrop { background: rgb(27 23 19 / .64); }
+        #inv-delete-execution h2 { margin-block: 0 .75rem; font-size: 1.125rem; }
+        #inv-delete-execution p { overflow-wrap: anywhere; }
+        #inv-delete-execution [role="alert"] { color: #8c302a; }
+        #inv-delete-execution [role="alert"]:empty { display: none; }
+        .inv-delete-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }
+        #inv-direct-review [data-suggestion] { overflow-wrap: anywhere; }
+        #inv-direct-review [data-review-options] { margin-block-start: .75rem; }
+        #inv-direct-review [hidden] { display: none; }
+        .inv-processing-history .inv-history-action[aria-disabled="true"] {
+          background: var(--history-wash);
+          color: #817973;
+        }
+        .inv-processing-history .t-Report-pagination {
+          inline-size: 100%;
+          color: var(--history-muted);
+          font-variant-numeric: tabular-nums;
+        }
+        .inv-processing-history .t-Report-pagination table { inline-size: 100%; }
+        .inv-processing-history .t-Report-pagination table tr {
+          display: grid;
+          grid-template-columns: 1fr 1fr auto 1fr 1fr;
+          align-items: center;
+        }
+        .inv-processing-history .t-Report-pagination table td:nth-child(1) { grid-column: 1; justify-self: end; }
+        .inv-processing-history .t-Report-pagination table td:nth-child(2) { grid-column: 2; justify-self: end; }
+        .inv-processing-history .t-Report-pagination table td:nth-child(3) {
+          grid-column: 3;
+          text-align: center;
+        }
+        .inv-processing-history .t-Report-pagination table td:nth-child(4) { grid-column: 4; justify-self: start; }
+        .inv-processing-history .t-Report-pagination table td:nth-child(5) { grid-column: 5; justify-self: start; }
+        .inv-processing-history .t-Report-pagination table td { grid-row: 1; }
+        .inv-history-status, .inv-history-source {
+          display: inline-block;
+          padding: .2rem .5rem;
+          border-radius: .375rem;
+          background: #eef1ef;
+          color: #455750;
+          font-size: .8125rem;
+          font-weight: 650;
+          white-space: nowrap;
+        }
+        .inv-history-source[data-source="Batch"] { background: #e5eef6; color: #194c70; }
+        .inv-history-source[data-source="Direct"] { background: #f1e8f5; color: #654178; }
+        .inv-history-status[data-state="DONE"] { background: #e5f1e8; color: #104730; }
+        .inv-history-status[data-state="RUNNING"] { background: #e8f2f8; color: #14577d; }
+        .inv-history-status[data-state="REVIEW"] { background: #f8efdb; color: #684600; }
+        .inv-history-status[data-state="ERROR"] { background: #faeae6; color: #8c302a; }
+        @media (max-width: 48rem) {
+          .inv-processing-history .t-Report-report :is(th, td) { padding: .625rem .75rem; }
+          .inv-processing-history .t-Report-report td[headers="FILE_NAME"] {
+            min-inline-size: 12rem;
+            inline-size: 27%;
+          }
+        }
+        ```
+    }
+    region execution_filters (
+        name: Execution filters
+        type: staticContent
+        source {
+            htmlCode:
+            ```html
+            <div class="inv-execution-filters" role="search" aria-label="Filter executions">
+                <select id="inv-execution-status" aria-label="Status">
+                  <option value="">All statuses</option>
+                  <option value="DONE">Complete</option>
+                  <option value="RUNNING">Processing</option>
+                  <option value="REVIEW">Needs review</option>
+                  <option value="ERROR">Error</option>
+                  <option value="QUEUED">Queued</option>
+                </select>
+              <div class="inv-execution-filter-action">
+                <input id="inv-execution-search" type="search" aria-label="Search executions" placeholder="Search executions" maxlength="128">
+                <button id="inv-execution-clear" class="inv-execution-clear" type="button" aria-label="Clear search" title="Clear search" hidden><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+                <button id="inv-execution-apply" class="t-Button t-Button--hot" type="button" aria-label="Search executions" title="Search">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+                </button>
+              </div>
+            </div>
+            <dialog id="inv-delete-execution" aria-labelledby="inv-delete-title">
+              <h2 id="inv-delete-title">Delete from history?</h2>
+              <p>Remove <strong data-delete-name></strong> from Monitoring. The original and extraction evidence will be kept.</p>
+              <p role="alert"></p>
+              <div class="inv-delete-actions">
+                <button type="button" class="t-Button" data-cancel-delete autofocus>Cancel</button>
+                <button type="button" class="t-Button t-Button--hot" data-confirm-delete>Delete</button>
+              </div>
+            </dialog>
+            <template id="inv-direct-review-template">
+            <dialog id="inv-direct-review" class="inv-batch-dialog" data-review aria-labelledby="inv-direct-review-heading">
+              <header class="inv-batch-dialog-header">
+                <h2 id="inv-direct-review-heading">Review field</h2>
+                <button class="inv-batch-icon" type="button" data-dialog-close autofocus aria-label="Close review"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+              </header>
+              <div class="inv-batch-dialog-body">
+                <p><strong>Extracted value</strong><br><span data-suggestion></span></p>
+                <form class="inv-review-form" hidden>
+                  <label>Corrected value<input name="value" type="text" maxlength="2000" required></label>
+                  <label>Reason<textarea name="reason" rows="3" maxlength="500" required></textarea></label>
+                  <div class="inv-review-actions"><button type="submit" class="t-Button t-Button--hot">Save correction</button></div>
+                </form>
+                <p role="alert"></p>
+                <div class="inv-review-actions" data-review-options>
+                  <button type="button" class="t-Button" data-correct>Correct</button>
+                  <button type="button" class="t-Button t-Button--hot" data-approve>Approve suggestion</button>
+                </div>
+              </div>
+            </dialog>
+            </template>
+            ```
+        }
+        layout {
+            sequence: 5
+            slot: body
+        }
+        appearance {
+            template: @/blank-with-attributes
+        }
+    )
+    pageItem P1_SEARCH (
+        type: hidden
+        layout {
+            sequence: 10
+            region: @execution_filters
+            slot: regionBody
+        }
+        settings {
+            valueProtected: false
+        }
+    )
+    pageItem P1_STATUS (
+        type: hidden
+        layout {
+            sequence: 20
+            region: @execution_filters
+            slot: regionBody
+        }
+        settings {
+            valueProtected: false
+        }
+    )
     region lotes (
-        name: Received batches
+        name: Monitoring
         type: classicReport
         source {
             location: localDatabase
             type: sqlQuery
+            pageItemsToSubmit: "P1_SEARCH,P1_STATUS"
             sqlQuery:
             ```sql
-            select batch_id, object_key, target_key, state, processed_docs, expected_docs, created_at from inv_data.inv_v_batches order by batch_id desc
+            with history as (
+                select batch_id, object_key as file_name, 'Batch' as source_type, template_name,
+                       state, processed_docs, expected_docs, created_at, cast(null as varchar2(32)) as pdf_id,
+                       0 as has_original
+                  from inv_data.inv_v_batches where history_hidden_at is null
+                union all
+                select cast(null as number), coalesce(object_key,filename), 'Direct', template_name,
+                       case when state='DONE' and needs_review=1 then 'REVIEW' else state end,
+                       case when state = 'DONE' then 1 else 0 end, 1, created_at, test_id, has_original
+                  from inv_data.inv_v_tests where history_hidden_at is null
+            ), originals as (
+                select history.*,
+                       case when (state = 'DONE' or (source_type = 'Direct' and state = 'REVIEW')) and (has_original = 1 or exists (
+                           select 1 from apex_collections
+                            where collection_name = 'INV_UI_TEST' and seq_id = 1
+                              and c001 = history.pdf_id and blob001 is not null
+                       )) then 1 else 0 end as pdf_available
+                  from history
+            ), numbered as (
+                select originals.*,
+                   row_number() over (order by created_at desc, batch_id desc nulls last, file_name, pdf_id) as row_no,
+                   case state
+                       when 'DONE' then 'Complete'
+                       when 'RUNNING' then 'Processing'
+                       when 'REVIEW' then 'Needs review'
+                       when 'ERROR' then 'Error'
+                       when 'QUEUED' then 'Queued'
+                       else initcap(state)
+                   end as status_label
+                  from originals
+            )
+            select file_name, source_type, status_label,
+                   to_char(processed_docs) || ' / ' || coalesce(to_char(expected_docs), '—') as documents,
+                   template_name, created_at, state as state_code, row_no,
+                   1 as actions,
+                   case
+                       when batch_id is not null then
+                           apex_page.get_url(p_page => 2, p_clear_cache => '2', p_items => 'P2_BATCH', p_values => to_char(batch_id))
+                   end as view_url,
+                   case
+                       when batch_id is not null then
+                           apex_page.get_url(p_page => 8, p_request => 'DOWNLOAD_ZIP', p_items => 'P8_BATCH_ID', p_values => to_char(batch_id))
+                       when pdf_available = 1 then
+                           apex_page.get_url(p_page => 8, p_request => 'DOWNLOAD', p_items => 'P8_TEST_ID', p_values => pdf_id)
+                   end as download_url,
+                   substr(file_name, instr(file_name, '/', -1) + 1) as file_label,
+                   case when inv_data.inv_ui.permitted('ADMIN')=1 then
+                       case when batch_id is not null then 'Batch:' || to_char(batch_id) else 'Direct:' || pdf_id end
+                   end as delete_key,
+                   case when source_type='Direct' and state in ('DONE','REVIEW') then pdf_id end as direct_id
+              from numbered
+             where (:P1_STATUS is null or state=:P1_STATUS)
+               and (trim(:P1_SEARCH) is null
+                 or instr(lower(file_name), lower(substr(trim(:P1_SEARCH), 1, 128))) > 0
+                 or instr(lower(template_name), lower(substr(trim(:P1_SEARCH), 1, 128))) > 0
+                 or instr(lower(source_type), lower(substr(trim(:P1_SEARCH), 1, 128))) > 0
+                 or instr(lower(status_label), lower(substr(trim(:P1_SEARCH), 1, 128))) > 0)
+             order by created_at desc, batch_id desc nulls last, file_name, pdf_id
             ```
         }
         layout {
@@ -26,6 +614,7 @@ page 1 (
         }
         appearance {
             template: @/standard
+            cssClasses: inv-processing-history
         }
         reportLayout {
             numberOfRows: 20
@@ -35,101 +624,277 @@ page 1 (
         }
         pagination {
             type: nextAndPreviousLinks
+            partialPageRefresh: true
         }
         messages {
-            whenNoDataFound: No records to display.
+            whenNoDataFound: No executions match. Clear the filters or submit a file for processing.
         }
-        column BATCH_ID (
+        column FILE_NAME (
             reportColumnQueryId: 1
             derivedColumn: N
-            type: link
+            type: plainText
             heading {
-                heading: Batch
+                heading: File
             }
             layout {
                 sequence: 10
             }
-            link {
-                target: {
-                    page: 2
-                    items: {
-                        P2_BATCH: \#BATCH_ID#\
-                    }
-                }
-                linkText: \#BATCH_ID#\
+            columnFormatting {
+                htmlExpression:
+                ```html
+                <span class="inv-history-path" data-path="#FILE_NAME!ATTR#">#FILE_NAME!HTML#</span>
+                ```
             }
         )
-        column OBJECT_KEY (
+        column SOURCE_TYPE (
             reportColumnQueryId: 2
             derivedColumn: N
-
+            type: plainText
             heading {
-                heading: ZIP file
+                heading: Source
             }
             layout {
                 sequence: 20
             }
-
+            columnFormatting {
+                htmlExpression:
+                ```html
+                <span class="inv-history-source" data-source="#SOURCE_TYPE!ATTR#">#SOURCE_TYPE!HTML#</span>
+                ```
+            }
         )
-        column TARGET_KEY (
+        column STATUS_LABEL (
             reportColumnQueryId: 3
             derivedColumn: N
-
+            type: plainText
             heading {
-                heading: Target
+                heading: Status
+                alignment: center
+            }
+            layout {
+                sequence: 60
+                columnAlignment: center
+            }
+            columnFormatting {
+                htmlExpression:
+                ```html
+                <span class="inv-history-status" data-state="#STATE_CODE!ATTR#">#STATUS_LABEL!HTML#</span>
+                ```
+            }
+        )
+        column DOCUMENTS (
+            reportColumnQueryId: 4
+            derivedColumn: N
+            type: plainText
+            heading {
+                heading: Documents
+                alignment: center
             }
             layout {
                 sequence: 30
+                columnAlignment: center
             }
-
         )
-        column STATE (
-            reportColumnQueryId: 4
+        column TEMPLATE_NAME (
+            reportColumnQueryId: 5
             derivedColumn: N
-
+            type: plainText
             heading {
-                heading: Status
+                heading: Template
             }
             layout {
                 sequence: 40
             }
-
         )
-        column PROCESSED_DOCS (
-            reportColumnQueryId: 5
+        column CREATED_AT (
+            reportColumnQueryId: 6
             derivedColumn: N
-
+            type: plainText
             heading {
-                heading: Processed
+                heading: Received
+            }
+            appearance {
+                formatMask: "YYYY-MM-DD HH24:MI:SS"
+            }
+            sorting {
+                defaultSequence: 1
+                direction: desc
             }
             layout {
                 sequence: 50
             }
-
         )
-        column EXPECTED_DOCS (
-            reportColumnQueryId: 6
-            derivedColumn: N
-
-            heading {
-                heading: Expected
-            }
-            layout {
-                sequence: 60
-            }
-
-        )
-        column CREATED_AT (
+        column STATE_CODE (
             reportColumnQueryId: 7
             derivedColumn: N
-
-            heading {
-                heading: Received
-            }
+            type: hidden
             layout {
                 sequence: 70
             }
-
         )
+        column ROW_NO (
+            reportColumnQueryId: 8
+            derivedColumn: N
+            type: plainText
+            heading {
+                heading: "#"
+                alignment: center
+            }
+            layout {
+                sequence: 5
+                columnAlignment: center
+            }
+        )
+        column ACTIONS (
+            reportColumnQueryId: 9
+            derivedColumn: N
+            type: plainText
+            heading {
+                heading: Actions
+                alignment: center
+            }
+            layout {
+                sequence: 65
+                columnAlignment: center
+            }
+            sorting {
+                sortable: false
+            }
+            columnFormatting {
+                htmlExpression:
+                ```html
+                <span class="inv-history-actions">
+                {if DIRECT_ID/}<button class="inv-history-action" type="button" data-direct-test="#DIRECT_ID!ATTR#" data-filename="#FILE_LABEL!ATTR#" aria-haspopup="dialog" title="View extraction" aria-label="View extraction for #FILE_LABEL!ATTR#">{elseif VIEW_URL/}<a class="inv-history-action" href="#VIEW_URL!ATTR#" title="View extraction" aria-label="View extraction for #FILE_LABEL!ATTR#">{else/}<span class="inv-history-action" role="link" aria-disabled="true" title="Extraction unavailable" aria-label="Extraction unavailable">{endif/}
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
+                {if DIRECT_ID/}</button>{elseif VIEW_URL/}</a>{else/}</span>{endif/}
+                {if DOWNLOAD_URL/}<a class="inv-history-action" href="#DOWNLOAD_URL!ATTR#" title="Download original" aria-label="Download #FILE_LABEL!ATTR#">{else/}<span class="inv-history-action" role="link" aria-disabled="true" title="Original unavailable" aria-label="Download unavailable">{endif/}
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
+                {if DOWNLOAD_URL/}</a>{else/}</span>{endif/}
+                {if DELETE_KEY/}<button type="button" class="inv-history-action" data-delete-execution="#DELETE_KEY!ATTR#" data-filename="#FILE_LABEL!ATTR#" aria-label="Delete #FILE_LABEL!ATTR# from history" aria-haspopup="dialog" title="Delete from history"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>{endif/}
+                </span>
+                ```
+            }
+        )
+        column VIEW_URL (
+            reportColumnQueryId: 10
+            derivedColumn: N
+            type: hidden
+            layout {
+                sequence: 80
+            }
+        )
+        column DOWNLOAD_URL (
+            reportColumnQueryId: 11
+            derivedColumn: N
+            type: hidden
+            layout {
+                sequence: 90
+            }
+        )
+        column FILE_LABEL (
+            reportColumnQueryId: 12
+            derivedColumn: N
+            type: hidden
+            layout {
+                sequence: 100
+            }
+        )
+        column DELETE_KEY (
+            reportColumnQueryId: 13
+            derivedColumn: N
+            type: hidden
+            layout {
+                sequence: 110
+            }
+        )
+        column DIRECT_ID (
+            reportColumnQueryId: 14
+            derivedColumn: N
+            type: hidden
+            layout {
+                sequence: 120
+            }
+        )
+    )
+    process load_direct_fields (
+        name: LOAD_DIRECT_FIELDS
+        type: executeCode
+        source {
+            plsqlCode:
+            ```plsql
+            declare
+              rows_ sys_refcursor;
+              filename_ varchar2(1020);
+              test_id_ varchar2(32767) := apex_application.g_x01;
+            begin
+              select max(filename) into filename_ from inv_data.inv_v_tests
+               where test_id=test_id_ and state='DONE' and history_hidden_at is null;
+              open rows_ for
+                select field_key, label, effective_value, page_no, method, evidence, review_state, can_approve
+                  from inv_data.inv_v_test_fields
+                 where test_id=test_id_ and filename_ is not null
+                 order by field_key;
+              apex_json.open_object;
+              apex_json.write('filename', filename_);
+              apex_json.write('items', rows_);
+              apex_json.close_object;
+            end;
+            ```
+        }
+        execution {
+            sequence: 20
+            point: ajaxCallback
+        }
+    )
+    process save_direct_review (
+        name: SAVE_DIRECT_REVIEW
+        type: executeCode
+        source {
+            plsqlCode:
+            ```plsql
+            declare code_ varchar2(10);
+            begin
+              begin
+                inv_data.inv_ui.review_direct(apex_application.g_x01,apex_application.g_x02,apex_application.g_x03,
+                  apex_application.g_x04,apex_application.g_x05);
+                commit;
+                code_ := 'saved';
+              exception when others then
+                if sqlcode=-20006 then code_ := 'invalid';
+                elsif sqlcode=-20007 then code_ := 'stale';
+                else raise;
+                end if;
+                rollback;
+              end;
+              apex_json.open_object;
+              apex_json.write('code',code_);
+              apex_json.close_object;
+            end;
+            ```
+        }
+        execution {
+            sequence: 30
+            point: ajaxCallback
+        }
+    )
+    process hide_execution (
+        name: HIDE_EXECUTION
+        type: executeCode
+        source {
+            plsqlCode:
+            ```plsql
+            begin
+              inv_data.inv_ui.hide_execution(apex_application.g_x01,apex_application.g_x02);
+              commit;
+              apex_json.open_object;
+              apex_json.write('removed',true);
+              apex_json.close_object;
+            end;
+            ```
+        }
+        execution {
+            sequence: 10
+            point: ajaxCallback
+        }
     )
 )

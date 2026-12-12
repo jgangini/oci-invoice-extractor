@@ -9,73 +9,270 @@ page 2 (
         authorizationScheme: @review
         pageAccessProtection: argumentsMustHaveChecksum
     }
-    region lote (
-        name: Batch
-        type: staticContent
-        layout {
-            sequence: 10
-            slot: body
+    javaScript {
+        executeWhenPageLoads:
+        ```javascript
+        (() => {
+          const review = document.querySelector("#inv-review-dialog");
+          const value = review.querySelector("#inv-review-value");
+          const reason = review.querySelector("#inv-review-reason");
+          const error = review.querySelector("[role=alert]");
+          const save = review.querySelector("[data-review-save]");
+          const entry = document.querySelector("#inv-batch-number");
+          const batch = entry.dataset.batch;
+          const directTest = entry.dataset.test;
+          const batchReport = document.querySelector(".inv-batch-detail");
+          if (batchReport?.querySelector(".t-Report-tableWrap")) {
+            const fitTable = () => invoiceTableScroll(batchReport.querySelector(".t-Report-tableWrap"));
+            fitTable();
+            apex.jQuery(batchReport).on("apexafterrefresh", fitTable);
+          }
+          const directHeading = document.querySelector("#inv-direct-heading");
+          const heading = directTest ? directHeading.querySelector("h1") : batchReport?.querySelector(".t-Region-title");
+          const backLink = document.querySelector("#inv-executions-link").content.firstElementChild.cloneNode(true);
+          heading?.before(backLink);
+          if (directTest) directHeading.hidden = false;
+          let activeDocument = null;
+          let activeField = null;
+          const fields = invoiceFieldsDialog({
+            load: () => apex.server.process("LOAD_DOCUMENT_FIELDS", {x01: activeDocument, x02: batch, x03: directTest}),
+            review: directTest ? null : openReview,
+            dismiss: directTest ? () => window.location.assign(backLink.href) : null,
+          });
+
+          function closeDialog(dialog) {
+            if (!dialog.open || dialog.dataset.closing) return;
+            dialog.dataset.closing = "true";
+            const animation = dialog.getAnimations().find(item => item.animationName === "inv-dialog-exit");
+            const finish = () => {
+              dialog.close();
+              delete dialog.dataset.closing;
+            };
+            if (animation) animation.finished.then(finish, finish);
+            else finish();
+          }
+
+          review.addEventListener("cancel", event => {
+            event.preventDefault();
+            if (!save.disabled) closeDialog(review);
+          });
+          for (const button of review.querySelectorAll("[data-dialog-close]")) {
+            button.addEventListener("click", () => {
+              if (!save.disabled) closeDialog(review);
+            });
+          }
+
+          function openReview(field) {
+            activeField = field;
+            review.querySelector("h2").textContent = field.LABEL;
+            value.value = field.EFFECTIVE_VALUE ?? "";
+            reason.value = "";
+            error.textContent = "";
+            review.showModal();
+            value.focus();
+          }
+
+          batchReport?.addEventListener("click", event => {
+            const button = event.target.closest("button.inv-batch-icon[data-document]");
+            if (!button) return;
+            activeDocument = button.dataset.document;
+            fields.open(activeDocument, button.dataset.filename);
+          }, {capture: true});
+
+          value.addEventListener("keydown", event => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              save.click();
+            }
+          });
+
+          save.addEventListener("click", () => {
+            if (save.disabled) return;
+            if (!value.reportValidity() || !reason.reportValidity()) return;
+            if (!value.value.trim() || !reason.value.trim()) {
+              error.textContent = "Enter both the corrected value and a reason.";
+              return;
+            }
+            save.disabled = true;
+            save.textContent = "Saving…";
+            error.textContent = "";
+            apex.server.process("APPROVE_DOCUMENT_FIELD", {
+              x01: activeDocument, x02: batch, x03: activeField.RESULT_ID, x04: activeField.REVISION,
+              x05: value.value, x06: reason.value
+            }).then(data => {
+              if (data.code === "saved") {
+                const result = activeField.RESULT_ID;
+                review.addEventListener("close", () => fields.reload(result), { once: true });
+                apex.region(batchReport.id).refresh();
+                closeDialog(review);
+              } else {
+                error.textContent = data.code === "stale"
+                  ? "This field changed. Close the review and reopen it before saving."
+                  : "Enter both the corrected value and a reason.";
+                if (data.code === "stale") review.addEventListener("close", () => fields.reload(), { once: true });
+              }
+            }, () => {
+              error.textContent = "The correction could not be saved. Try again.";
+            }).always(() => {
+              save.disabled = false;
+              save.textContent = "Save correction";
+            });
+          });
+
+          document.body.append(review);
+          if (directTest) fields.open(directTest);
+        })();
+        ```
+    }
+    css {
+        inline:
+        ```css
+        .inv-batch-detail,
+        .inv-direct-heading {
+          color: var(--batch-ink);
+          border: 1px solid var(--batch-border);
+          border-radius: .75rem;
         }
-        appearance {
-            template: @/standard
+        .inv-batch-detail { box-shadow: none; }
+        .inv-batch-detail .t-Region-header {
+          background: transparent;
+          border-block-end: 1px solid var(--batch-border);
         }
-    )
+        .inv-batch-detail .t-Region-title {
+          color: var(--batch-ink);
+          font-size: 1.0625rem;
+          font-weight: 650;
+        }
+        .inv-batch-detail .t-Region-headerItems--title,
+        .inv-direct-heading:not([hidden]) {
+          display: flex;
+          align-items: center;
+          gap: .625rem;
+        }
+        .inv-direct-heading { padding: .625rem; background: white; }
+        .inv-direct-heading h1 { margin: 0; font-size: 1.0625rem; font-weight: 650; }
+        .inv-batch-detail .t-Region-body { padding-block: .625rem; }
+        .inv-batch-detail .t-Report-tableWrap {
+          max-inline-size: 100%;
+          max-block-size: min(28rem, 56dvh);
+        }
+        .inv-batch-detail .t-Report-report {
+          inline-size: 100%;
+          min-inline-size: 30rem;
+          border-collapse: collapse;
+        }
+        .inv-batch-detail .t-Report-report { min-inline-size: 44rem; }
+        .inv-batch-detail .t-Report-report :is(th, td) {
+          padding: .5rem .625rem;
+          border: 0;
+          border-block-end: 1px solid var(--batch-border);
+          color: var(--batch-ink);
+          font-size: .875rem;
+          line-height: 1.35;
+          vertical-align: middle;
+        }
+        .inv-batch-detail .t-Report-report td:is([headers="PROCESSED_AT"], [headers="PROCESSING_TIME"]) {
+          font-variant-numeric: tabular-nums;
+          white-space: nowrap;
+        }
+        .inv-batch-detail .t-Report-report th {
+          position: sticky;
+          inset-block-start: 0;
+          background: var(--batch-wash);
+          color: var(--batch-muted);
+          font-size: .8125rem;
+          font-weight: 650;
+        }
+        .inv-batch-detail .t-Report-report th a { color: inherit; }
+        .inv-batch-detail .t-Report-report tr:focus-within td,
+        .inv-batch-detail .t-Report-report tr:hover td { background: var(--batch-wash); }
+        .inv-batch-detail .t-Report-report td[headers="MEMBER_NAME"] { overflow-wrap: anywhere; }
+        .inv-batch-detail .t-Report-pagination {
+          inline-size: 100%;
+          color: var(--batch-muted);
+          font-variant-numeric: tabular-nums;
+        }
+        .inv-batch-detail .t-Report-pagination table { inline-size: 100%; }
+        .inv-batch-detail .t-Report-pagination table tr {
+          display: grid;
+          grid-template-columns: 1fr 1fr auto 1fr 1fr;
+          align-items: center;
+        }
+        .inv-batch-detail .t-Report-pagination table td { grid-row: 1; }
+        .inv-batch-detail .t-Report-pagination table td:nth-child(1) { grid-column: 1; justify-self: end; }
+        .inv-batch-detail .t-Report-pagination table td:nth-child(2) { grid-column: 2; justify-self: end; }
+        .inv-batch-detail .t-Report-pagination table td:nth-child(3) { grid-column: 3; text-align: center; }
+        .inv-batch-detail .t-Report-pagination table td:nth-child(4) { grid-column: 4; justify-self: start; }
+        .inv-batch-detail .t-Report-pagination table td:nth-child(5) { grid-column: 5; justify-self: start; }
+        .inv-document-status {
+          display: inline-block;
+          padding: .2rem .5rem;
+          border-radius: .375rem;
+          background: #eef1ef;
+          color: #455750;
+          font-size: .8125rem;
+          font-weight: 650;
+          white-space: nowrap;
+        }
+        .inv-document-status[data-state="DONE"] { background: #e5f1e8; color: #104730; }
+        .inv-document-status[data-state="RUNNING"] { background: #e8f2f8; color: #14577d; }
+        .inv-document-status[data-state="REVIEW"] { background: #f8efdb; color: #684600; }
+        .inv-document-status[data-state="ERROR"] { background: #faeae6; color: #8c302a; }
+        ```
+    }
     pageItem P2_BATCH (
-        type: textField
-        label {
-            label: Batch number
-        }
+        type: hidden
         layout {
             sequence: 10
-            region: @lote
+            region: @dialogs
             slot: regionBody
         }
-        appearance {
-            template: @/optional-floating
+        security {
+            sessionStateProtection: checksumRequiredSessionLevel
         }
-
     )
-    button retry (
-        buttonName: RETRY
-        label: Retry batch
+    pageItem P2_TEST (
+        type: hidden
         layout {
             sequence: 20
-            region: @lote
-            slot: next
+            region: @dialogs
+            slot: regionBody
         }
-        appearance {
-            buttonTemplate: @/text
-            hot: true
+        sessionState {
+            storage: request
         }
-    )
-    process retry (
-        name: Retry batch
-        type: executeCode
-        source {
-            plsqlCode:
-            ```plsql
-            begin inv_data.inv_ui.retry_batch(:P2_BATCH); end;
-            ```
-        }
-        execution {
-            sequence: 20
-        }
-        successMessage {
-            successMessage: Retry requested.
-        }
-        serverSideCondition {
-            whenButtonPressed: @retry
+        security {
+            sessionStateProtection: checksumRequiredSessionLevel
         }
     )
     region documentos (
-        name: Documents
+        name: "Batch &P2_BATCH. · Documents"
         type: classicReport
         source {
             location: localDatabase
             type: sqlQuery
             sqlQuery:
             ```sql
-            select document_id, member_name, generation, error_code from inv_data.inv_v_documents where batch_id=:P2_BATCH order by generation desc, document_id
+            with document_times as (
+                select d.*, case when finished_at >= created_at then finished_at - created_at end elapsed
+                  from inv_data.inv_v_documents d where batch_id=:P2_BATCH
+            )
+            select row_number() over(order by document_id) row_no, member_name, template_name,
+                   to_char(detected_fields) || ' / ' || to_char(expected_fields) field_count, document_id,
+                   finished_at processed_at,
+                   case when elapsed is not null then
+                       to_char(extract(day from elapsed) * 24 + extract(hour from elapsed), 'FM9999999999999900')
+                         || ':' || to_char(extract(minute from elapsed), 'FM00')
+                         || ':' || to_char(floor(extract(second from elapsed)), 'FM00')
+                   end processing_time,
+                   case state when 'DONE' then 'Complete'
+                              when 'RUNNING' then 'Processing'
+                              when 'REVIEW' then 'Needs review'
+                              when 'ERROR' then 'Error'
+                              else initcap(state) end status_label,
+                   state state_code
+              from document_times
+            order by document_id
             ```
         }
         layout {
@@ -84,6 +281,7 @@ page 2 (
         }
         appearance {
             template: @/standard
+            cssClasses: inv-batch-detail
         }
         reportLayout {
             numberOfRows: 20
@@ -95,70 +293,171 @@ page 2 (
             type: nextAndPreviousLinks
         }
         messages {
-            whenNoDataFound: No records to display.
+            whenNoDataFound: There are no documents in this batch.
         }
-        column DOCUMENT_ID (
+        serverSideCondition {
+            type: itemIsNull
+            item: P2_TEST
+        }
+        column ROW_NO (
             reportColumnQueryId: 1
             derivedColumn: N
-
             heading {
-                heading: Document
+                heading: "#"
+                alignment: center
             }
             layout {
                 sequence: 10
+                columnAlignment: center
             }
-
         )
         column MEMBER_NAME (
             reportColumnQueryId: 2
             derivedColumn: N
-
             heading {
                 heading: PDF
             }
             layout {
                 sequence: 20
             }
-
         )
-        column GENERATION (
+        column TEMPLATE_NAME (
             reportColumnQueryId: 3
             derivedColumn: N
-
             heading {
-                heading: Attempt
+                heading: Template
             }
             layout {
                 sequence: 30
             }
-
         )
-        column ERROR_CODE (
+        column FIELD_COUNT (
             reportColumnQueryId: 4
             derivedColumn: N
-
             heading {
-                heading: Issue
+                heading: Fields
+                alignment: center
             }
             layout {
                 sequence: 40
+                columnAlignment: center
             }
-
+        )
+        column DOCUMENT_ID (
+            reportColumnQueryId: 5
+            derivedColumn: N
+            type: plainText
+            heading {
+                heading: Actions
+                alignment: center
+            }
+            layout {
+                sequence: 60
+                columnAlignment: center
+            }
+            sorting {
+                sortable: false
+            }
+            columnFormatting {
+                htmlExpression:
+                ```html
+                <button type="button" class="inv-batch-icon" data-document="#DOCUMENT_ID!ATTR#" data-filename="#MEMBER_NAME!ATTR#" aria-label="View fields for #MEMBER_NAME!ATTR#" aria-haspopup="dialog" title="View fields"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg></button>
+                ```
+            }
+        )
+        column PROCESSED_AT (
+            reportColumnQueryId: 6
+            derivedColumn: N
+            type: plainText
+            heading {
+                heading: Processed at
+                alignment: center
+            }
+            appearance {
+                formatMask: "YYYY-MM-DD HH24:MI:SS"
+            }
+            layout {
+                sequence: 45
+                columnAlignment: center
+            }
+            columnFormatting {
+                htmlExpression:
+                ```html
+                {if PROCESSED_AT/}#PROCESSED_AT!HTML#{else/}—{endif/}
+                ```
+            }
+        )
+        column PROCESSING_TIME (
+            reportColumnQueryId: 7
+            derivedColumn: N
+            type: plainText
+            heading {
+                heading: Processing time
+                alignment: center
+            }
+            layout {
+                sequence: 55
+                columnAlignment: center
+            }
+            columnFormatting {
+                htmlExpression:
+                ```html
+                {if PROCESSING_TIME/}#PROCESSING_TIME!HTML#{else/}—{endif/}
+                ```
+            }
+        )
+        column STATUS_LABEL (
+            reportColumnQueryId: 8
+            derivedColumn: N
+            type: plainText
+            heading {
+                heading: Status
+                alignment: center
+            }
+            layout {
+                sequence: 58
+                columnAlignment: center
+            }
+            columnFormatting {
+                htmlExpression:
+                ```html
+                <span class="inv-document-status" data-state="#STATE_CODE!ATTR#">#STATUS_LABEL!HTML#</span>
+                ```
+            }
+        )
+        column STATE_CODE (
+            reportColumnQueryId: 9
+            derivedColumn: N
+            type: hidden
+            layout {
+                sequence: 70
+            }
         )
     )
-    region campos (
-        name: Fields and evidence
-        type: classicReport
+    region dialogs (
+        name: Document field dialogs
+        type: staticContent
         source {
-            location: localDatabase
-            type: sqlQuery
-            sqlQuery:
-            ```sql
-            select result_id, member_name, label, effective_value,
-                   case r.review_state when 'DISCREPANCIA' then 'Discrepancy' when 'REVISAR' then 'Needs review'
-                       when 'APROBADO' then 'Approved' when 'LEIDO' then 'Read' else r.review_state end review_state,
-                   page_no, method, evidence, nvl(review_id,0) revision from inv_data.inv_v_results r where batch_id=:P2_BATCH
-            order by case r.review_state when 'DISCREPANCIA' then 0 when 'REVISAR' then 1 else 2 end, document_id, field_key
+            htmlCode:
+            ```html
+            <span id="inv-batch-number" data-batch="&P2_BATCH!ATTR." data-test="&P2_TEST!ATTR." hidden></span>
+            <div id="inv-direct-heading" class="inv-direct-heading" hidden><h1>Extracted fields</h1></div>
+            <template id="inv-executions-link"><a class="inv-batch-icon" href="f?p=&APP_ID.:1:&APP_SESSION." aria-label="Back to Monitoring" title="Back to Monitoring"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></a></template>
+            <dialog id="inv-review-dialog" class="inv-batch-dialog" data-review aria-labelledby="inv-review-heading">
+              <header class="inv-batch-dialog-header">
+                <h2 id="inv-review-heading">Review field</h2>
+                <button class="inv-batch-icon" type="button" data-dialog-close aria-label="Close review"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+              </header>
+              <div class="inv-batch-dialog-body inv-review-form">
+                <label for="inv-review-value">Approved value<input id="inv-review-value" type="text" maxlength="2000" required autofocus></label>
+                <label for="inv-review-reason">Reason<textarea id="inv-review-reason" rows="3" maxlength="500" required></textarea></label>
+                <p role="alert"></p>
+                <div class="inv-review-actions">
+                  <button class="t-Button" type="button" data-dialog-close>Cancel</button>
+                  <button class="t-Button t-Button--hot" type="button" data-review-save>Save correction</button>
+                </div>
+              </div>
+            </dialog>
             ```
         }
         layout {
@@ -166,136 +465,79 @@ page 2 (
             slot: body
         }
         appearance {
-            template: @/standard
+            template: @/blank-with-attributes
         }
-        reportLayout {
-            numberOfRows: 20
+    )
+    process load_fields (
+        name: LOAD_DOCUMENT_FIELDS
+        type: executeCode
+        source {
+            plsqlCode:
+            ```plsql
+            declare
+              rows_ sys_refcursor;
+              filename_ varchar2(1020);
+              test_id_ varchar2(32767) := apex_application.g_x03;
+            begin
+              if test_id_ is not null then
+                select max(filename) into filename_ from inv_data.inv_v_tests where test_id=test_id_ and state='DONE';
+                open rows_ for
+                  select label, effective_value, page_no, method, evidence, review_state
+                    from inv_data.inv_v_test_fields
+                   where test_id=test_id_ and filename_ is not null
+                   order by field_key;
+              else
+                open rows_ for
+                  select result_id, label, effective_value, page_no, method, evidence, review_state, nvl(review_id,0) revision
+                    from inv_data.inv_v_results
+                   where document_id=to_number(apex_application.g_x01 default null on conversion error)
+                     and batch_id=to_number(apex_application.g_x02 default null on conversion error)
+                   order by case review_state when 'DISCREPANCIA' then 0 when 'REVISAR' then 1 else 2 end, field_key;
+              end if;
+              apex_json.open_object;
+              apex_json.write('filename', filename_);
+              apex_json.write('items', rows_);
+              apex_json.close_object;
+            end;
+            ```
         }
-        componentAppearance {
-            template: @/standard
+        execution {
+            sequence: 10
+            point: ajaxCallback
         }
-        pagination {
-            type: nextAndPreviousLinks
+    )
+    process approve_field (
+        name: APPROVE_DOCUMENT_FIELD
+        type: executeCode
+        source {
+            plsqlCode:
+            ```plsql
+            declare result_ number; code_ varchar2(10);
+            begin
+              begin
+                select result_id into result_ from inv_data.inv_v_results
+                 where document_id=to_number(apex_application.g_x01 default null on conversion error)
+                   and batch_id=to_number(apex_application.g_x02 default null on conversion error)
+                   and result_id=to_number(apex_application.g_x03 default null on conversion error);
+                inv_data.inv_ui.approve(result_, to_number(apex_application.g_x04 default null on conversion error),
+                  apex_application.g_x05, apex_application.g_x06);
+                commit;
+                code_ := 'saved';
+              exception
+                when no_data_found then code_ := 'stale';
+                when others then
+                  if sqlcode=-20006 then code_ := 'invalid';
+                  elsif sqlcode=-20007 then code_ := 'stale';
+                  else raise;
+                  end if;
+              end;
+              apex_json.open_object; apex_json.write('code', code_); apex_json.close_object;
+            end;
+            ```
         }
-        messages {
-            whenNoDataFound: No records to display.
+        execution {
+            sequence: 20
+            point: ajaxCallback
         }
-        column RESULT_ID (
-            reportColumnQueryId: 1
-            derivedColumn: N
-            type: link
-            heading {
-                heading: Review
-            }
-            layout {
-                sequence: 10
-            }
-            link {
-                target: {
-                    page: 3
-                    items: {
-                        P3_RESULT: \#RESULT_ID#\
-                        P3_REV: \#REVISION#\
-                    }
-                }
-                linkText: \#RESULT_ID#\
-            }
-        )
-        column MEMBER_NAME (
-            reportColumnQueryId: 2
-            derivedColumn: N
-
-            heading {
-                heading: PDF
-            }
-            layout {
-                sequence: 20
-            }
-
-        )
-        column LABEL (
-            reportColumnQueryId: 3
-            derivedColumn: N
-
-            heading {
-                heading: Field
-            }
-            layout {
-                sequence: 30
-            }
-
-        )
-        column EFFECTIVE_VALUE (
-            reportColumnQueryId: 4
-            derivedColumn: N
-
-            heading {
-                heading: Current value
-            }
-            layout {
-                sequence: 40
-            }
-
-        )
-        column REVIEW_STATE (
-            reportColumnQueryId: 5
-            derivedColumn: N
-
-            heading {
-                heading: Status
-            }
-            layout {
-                sequence: 50
-            }
-
-        )
-        column PAGE_NO (
-            reportColumnQueryId: 6
-            derivedColumn: N
-
-            heading {
-                heading: Page
-            }
-            layout {
-                sequence: 60
-            }
-
-        )
-        column METHOD (
-            reportColumnQueryId: 7
-            derivedColumn: N
-
-            heading {
-                heading: Method
-            }
-            layout {
-                sequence: 70
-            }
-
-        )
-        column EVIDENCE (
-            reportColumnQueryId: 8
-            derivedColumn: N
-
-            heading {
-                heading: Evidence
-            }
-            layout {
-                sequence: 80
-            }
-
-        )
-        column REVISION (
-            reportColumnQueryId: 9
-            derivedColumn: N
-
-            heading {
-                heading: Review
-            }
-            layout {
-                sequence: 90
-            }
-
-        )
     )
 )

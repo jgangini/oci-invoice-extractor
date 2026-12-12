@@ -150,6 +150,8 @@ def check_inputs(context):
     application_mode = inputs.get("function_application_mode", "new")
     if application_mode not in ("new", "existing"):
         raise InputError("Select a new or an existing Functions application.")
+    if inputs.get("iam_policy_mode", "create") not in ("create", "existing"):
+        raise InputError("Choose Create IAM policies or Use existing IAM policies.")
     if network_mode == "new":
         check_new_network(inputs)
     if inputs["autonomous_database_mode"] == "new":
@@ -185,13 +187,25 @@ def main():
     path = Path(os.environ["DEPLOY_STUDIO_RESULT"])
     from deploy.hooks.database_target import DatabaseTargetError
     try:
-        check_inputs(context_file("DEPLOY_STUDIO_CONTEXT"))
+        context = context_file("DEPLOY_STUDIO_CONTEXT")
+        check_inputs(context)
         status, message = "passed", "Network, Functions settings, bucket, database settings and release files verified."
     except Exception as exc:
         # Keep OCI error bodies and Vault values outside the deployment history.
         status = "failed"
         message = str(exc) if isinstance(exc, (InputError, DatabaseTargetError)) else "Check OCI access, database credentials and connectivity from the installer."
-    path.write_text(json.dumps({"events": [{"name": "Invoice Extractor", "status": status, "message": message}]}), encoding="utf-8")
+    events = [{"name": "Invoice Extractor", "status": status, "message": message}]
+    if status == "passed" and context["inputs"].get("iam_policy_mode") == "existing":
+        events.append({
+            "name": "Existing IAM policies",
+            "status": "warning",
+            "message": (
+                "This stack will not create policies. Before deploying, confirm that your tenant permits Events and "
+                "the database to invoke the Function, the database to upload and read original ZIPs, and the Function to read and invoke "
+                "itself and read the source objects and runtime secret. Validate does not verify these grants."
+            ),
+        })
+    path.write_text(json.dumps({"events": events}), encoding="utf-8")
     return int(status == "failed")
 
 

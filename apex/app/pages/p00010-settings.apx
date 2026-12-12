@@ -1,0 +1,244 @@
+page 10 (
+    name: Settings
+    alias: SETTINGS
+    title: Settings
+    appearance {
+        pageTemplate: @/standard
+    }
+    security {
+        authorizationScheme: @admin
+        pageAccessProtection: argumentsMustHaveChecksum
+    }
+    css {
+        inline:
+        ```css
+        .inv-vision-settings { max-inline-size: 36rem; }
+        .inv-vision-fields { display: grid; gap: 1rem; margin-block: 1rem; }
+        .inv-vision-toggle { display: flex; align-items: center; gap: .5rem; }
+        .inv-vision-settings [role="status"] { margin-block: 0; font-weight: normal; }
+        .inv-vision-settings [role="status"]:empty { display: none; }
+        ```
+    }
+    javaScript {
+        executeWhenPageLoads:
+        ```javascript
+        (() => {
+          const panel = document.querySelector(".inv-vision-settings");
+          const model = panel.querySelector("#inv-vision-model");
+          const enabled = panel.querySelector("#inv-vision-enabled");
+          const save = document.querySelector(".inv-vision-save");
+          const status = panel.querySelector("[role=status]");
+          const confirmation = panel.querySelector("dialog");
+          const confirmationText = confirmation.querySelector("p");
+          let loaded = false;
+          const modelAccess = new Map();
+          const gemini = "google.gemini-2.5-flash";
+
+          function canEnable() {
+            const access = modelAccess.get(model.value);
+            return access === "HOSTED" || (model.value === gemini && access === "PROXY");
+          }
+
+          function lock(busy) {
+            panel.setAttribute("aria-busy", String(busy));
+            model.disabled = busy || !loaded;
+            enabled.disabled = busy || !loaded;
+            save.disabled = busy || !loaded;
+          }
+
+          async function request(name, args, apply) {
+            lock(true);
+            try {
+              const reply = await apex.server.process(name, args, {dataType: "json", timeout: 30000,
+                error() { /* Present request failures once, next to the affected setting. */ }});
+              apply(reply);
+            } catch {
+              status.textContent = loaded ? "The change was not saved. Check your session." :
+                "The vision settings could not be loaded.";
+            } finally {
+              lock(false);
+            }
+          }
+
+          function renderModels(options, selected) {
+            modelAccess.clear();
+            model.replaceChildren(new Option("Choose a model", ""), ...options.map(item => {
+              modelAccess.set(item.id, item.access);
+              return new Option(item.id, item.id);
+            }));
+            if (selected && !modelAccess.has(selected)) model.add(new Option(selected + " (outside current catalog)", selected));
+            model.value = selected || "";
+          }
+
+          for (const control of [model, enabled]) {
+            control.addEventListener("change", () => { status.textContent = ""; });
+          }
+          save.addEventListener("click", () => {
+            if (enabled.checked && !canEnable()) {
+              status.textContent = "Choose a supported model before enabling fallback.";
+              model.focus();
+              return;
+            }
+            const external = enabled.checked && modelAccess.get(model.value) === "PROXY";
+            confirmationText.textContent = external
+              ? "When required fields are missing, invoice page images may be sent to Google through OCI Generative AI."
+              : enabled.checked ? `Enable vision fallback with ${model.value}?` : "Save settings with vision fallback disabled?";
+            status.textContent = "";
+            confirmation.showModal();
+          });
+          confirmation.querySelector("[data-cancel]").addEventListener("click", () => confirmation.close());
+          confirmation.querySelector("[data-confirm]").addEventListener("click", () => {
+            const selected = model.value;
+            const external = enabled.checked && modelAccess.get(selected) === "PROXY";
+            confirmation.close();
+            request("SAVE_VISION_SETTINGS",
+              {x01: enabled.checked ? "Y" : "N", x02: selected, x03: external ? "Y" : ""}, reply => {
+                if (reply.message) status.textContent = reply.message;
+                else apex.message.showPageSuccess("Settings saved.");
+              });
+          });
+          request("READ_VISION_SETTINGS", {}, reply => {
+            loaded = true;
+            enabled.checked = reply.enabled === "Y";
+            renderModels(reply.models || [], reply.model);
+            status.textContent = reply.message || "";
+          });
+        })();
+        ```
+    }
+    region vision (
+        name: Vision fallback
+        type: staticContent
+        source {
+            htmlCode:
+            ```html
+            <div class="inv-vision-settings">
+              <p>When a required field is missing, the selected vision model can suggest a value for review.</p>
+              <div class="inv-vision-fields">
+                <label class="inv-inset-label"><span>Vision model</span>
+                    <select id="inv-vision-model" aria-describedby="inv-vision-status" disabled>
+                      <option value="">Loading vision models…</option>
+                    </select>
+                </label>
+                <p id="inv-vision-status" role="status"></p>
+                <label class="inv-vision-toggle" for="inv-vision-enabled">
+                  <input id="inv-vision-enabled" type="checkbox" disabled> Enable vision fallback
+                </label>
+              </div>
+              <dialog class="inv-batch-dialog" data-review aria-labelledby="inv-vision-confirm-title" aria-describedby="inv-vision-confirm-text">
+                <div class="inv-batch-dialog-body">
+                  <h2 id="inv-vision-confirm-title">Save vision settings?</h2>
+                  <p id="inv-vision-confirm-text"></p>
+                  <div class="inv-review-actions">
+                    <button type="button" class="t-Button" data-cancel autofocus>Cancel</button>
+                    <button type="button" class="t-Button t-Button--hot" data-confirm>Save</button>
+                  </div>
+                </div>
+              </dialog>
+            </div>
+            ```
+        }
+        layout {
+            sequence: 10
+            slot: body
+        }
+        appearance {
+            template: @/standard
+        }
+    )
+    button save_vision (
+        buttonName: SAVE_VISION
+        label: Save
+        layout {
+            sequence: 10
+            region: @vision
+            slot: edit
+        }
+        appearance {
+            buttonTemplate: @/text
+            hot: true
+            cssClasses: inv-vision-save
+        }
+        behavior {
+            action: definedByDynamicAction
+        }
+    )
+    process read_settings (
+        name: READ_VISION_SETTINGS
+        type: executeCode
+        source {
+            plsqlCode:
+            ```plsql
+            begin
+              if inv_data.inv_ui.permitted('ADMIN')<>1 then raise_application_error(-20003,'Access denied.'); end if;
+              declare
+                settings json_object_t := json_object_t.parse(inv_data.inv_vision_settings.snapshot());
+                inventory_ clob := inv_data.inv_vision_settings.inventory();
+                models_ json_array_t := json_array_t();
+                catalog_ json_object_t;
+                entry_ json_element_t;
+                hosted_ sys.odcivarchar2list;
+                response_ clob;
+                offset_ pls_integer := 1;
+              begin
+                if inventory_ is not null then
+                  entry_ := json_element_t.parse(inventory_);
+                  if entry_.is_array then
+                    models_ := treat(entry_ as json_array_t);
+                  else
+                    catalog_ := treat(entry_ as json_object_t);
+                    models_ := catalog_.get_array('models');
+                  end if;
+                else
+                  begin
+                    hosted_ := inv_data.inv_vision_settings.models();
+                    for i in 1..hosted_.count loop
+                      models_.append(json_object_t.parse(json_object('id' value hosted_(i),'access' value 'HOSTED')));
+                    end loop;
+                  exception when others then
+                    settings.put('message','The deployment model catalog is unavailable.');
+                  end;
+                end if;
+                settings.remove('compartment');
+                settings.put('models',models_);
+                response_ := settings.to_clob();
+                while offset_ <= dbms_lob.getlength(response_) loop
+                  sys.htp.prn(dbms_lob.substr(response_,8000,offset_));
+                  offset_ := offset_ + 8000;
+                end loop;
+              end;
+            end;
+            ```
+        }
+        execution {
+            sequence: 10
+            point: ajaxCallback
+        }
+    )
+    process save_settings (
+        name: SAVE_VISION_SETTINGS
+        type: executeCode
+        source {
+            plsqlCode:
+            ```plsql
+            begin
+              begin
+                inv_data.inv_vision_settings.save(apex_application.g_x01,apex_application.g_x02,apex_application.g_x03);
+                commit;
+                apex_json.open_object; apex_json.write('saved',true); apex_json.close_object;
+              exception when others then
+                rollback;
+                apex_json.open_object;
+                apex_json.write('message',case when sqlcode in (-20029,-20030,-20031)
+                    then substr(sqlerrm,12) else 'The model could not be verified for this deployment.' end);
+                apex_json.close_object;
+              end;
+            end;
+            ```
+        }
+        execution {
+            sequence: 30
+            point: ajaxCallback
+        }
+    )
+)

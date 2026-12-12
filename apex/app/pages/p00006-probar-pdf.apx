@@ -1,23 +1,84 @@
 page 6 (
-    name: Process Document
+    name: Direct Processing
     alias: PROBAR-PDF
-    title: Process Document
+    title: Direct Processing
     appearance {
         pageTemplate: @/standard
+    }
+    navigation {
+        warnOnUnsavedChanges: false
     }
     security {
         authorizationScheme: @review
         pageAccessProtection: argumentsMustHaveChecksum
     }
     javaScript {
-        fileUrls: #APP_FILES#invoice-monitor.js?v=4
+        fileUrls: #APP_FILES#invoice-monitor.js?v=13
         executeWhenPageLoads: InvoiceMonitor.start();
     }
     css {
         fileUrls: #APP_FILES#invoice.css?v=4
+        inline:
+        ```css
+        #invoice-monitor[data-kind="pdf"] {
+          --inv-ink: var(--inv-neutral-ink);
+          --inv-secondary: var(--inv-neutral-muted);
+          --inv-muted: var(--inv-neutral-muted);
+          --inv-line: var(--inv-neutral-border);
+          --inv-strong-line: #b9b2ac;
+          --inv-wash: var(--inv-neutral-wash);
+          --inv-canvas: var(--inv-neutral-wash);
+          --inv-surface: #fff;
+        }
+        #invoice-monitor .inv-panel-header { border-block-end: 1px solid var(--inv-line); }
+        #invoice-monitor .inv-review-controls label:has(> select:disabled) {
+          background: var(--inv-wash);
+          border-color: var(--inv-line);
+          color: #716961;
+        }
+        #invoice-monitor .inv-review-controls label > select:disabled {
+          background: transparent;
+          color: inherit;
+          opacity: 1;
+        }
+        #invoice-monitor .inv-split .inv-scroll-frame {
+          border: 0;
+          border-radius: 0;
+          background: var(--inv-surface);
+        }
+        @media (width > 54rem) {
+          #invoice-monitor .inv-split {
+            block-size: var(--inv-review-height, auto);
+            grid-template-rows: minmax(0, 1fr);
+          }
+          #invoice-monitor .inv-split > section,
+          #invoice-monitor .inv-split .inv-document-loader { min-block-size: 0; }
+          #invoice-monitor .inv-preview { flex: 1; min-block-size: 0; }
+          #invoice-monitor .inv-preview iframe { block-size: 100%; }
+        }
+        @media (max-width: 54rem) {
+          #invoice-monitor .inv-split { max-block-size: var(--inv-review-height, none); overflow: auto; }
+        }
+        #invoice-monitor .inv-timeline { --inv-green: #a63a2c; --inv-green-soft: var(--inv-neutral-wash); }
+        #invoice-monitor .inv-timeline [data-state="Complete"] {
+          border-color: #b9b2ac;
+          color: var(--inv-ink);
+        }
+        .inv-field-status[data-status="review"] { background: #f8efdb; color: #684600; }
+        .inv-field-status[data-status="approved"] { background: #e0efe5; color: #164222; }
+        .inv-pdf-input .inv-pdf-run[hidden] { display: none !important; }
+        .inv-pdf-input :is(#P6_FILE_CONTAINER, #P6_ROUTE_CONTAINER) {
+          max-inline-size: 34rem;
+        }
+        .inv-pdf-input .a-FileDrop {
+          border: 1px dashed #9db5bf;
+          border-radius: .625rem;
+          background: #f6f9fa;
+        }
+        ```
     }
     region entrada (
-        name: Process Document
+        name: Direct Processing
         type: staticContent
         layout {
             sequence: 10
@@ -26,6 +87,30 @@ page 6 (
         appearance {
             template: @/standard
             cssClasses: inv-pdf-input
+        }
+    )
+    pageItem P6_ROUTE (
+        type: selectList
+        label {
+            label: Template
+        }
+        layout {
+            sequence: 10
+            region: @entrada
+            slot: regionBody
+        }
+        appearance {
+            template: @/required-floating
+        }
+        validation {
+            valueRequired: true
+        }
+        lov {
+            type: sqlQuery
+            sqlQuery: select name d, prefix r from inv_data.inv_v_test_templates order by is_default desc, name
+            displayExtraValues: false
+            displayNullValue: true
+            nullDisplayValue: Choose a template
         }
     )
     pageItem P6_FILE (
@@ -45,8 +130,8 @@ page 6 (
             valueRequired: true
         }
         display {
-            displayAs: inlineFileBrowse
-            dropzoneTitle: Upload File
+            displayAs: blockDropzone
+            dropzoneTitle: Choose a PDF or drop it here
         }
         storage {
             type: appTempFiles
@@ -79,6 +164,7 @@ page 6 (
             htmlCode:
 ```html
 <div class="inv-console" id="invoice-monitor" data-kind="pdf">
+  <template class="inv-pdf-back-control"><button type="button" class="inv-header-back inv-pdf-back" aria-label="Back to new execution" title="Back to new execution" aria-haspopup="dialog" hidden><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button></template>
   <h2 class="inv-template-heading" hidden></h2>
   <ol class="inv-timeline" aria-label="Processing stages"></ol>
   <p class="inv-status inv-pdf-status" role="status"></p>
@@ -96,7 +182,7 @@ page 6 (
         <div class="t-skel-skeleton is-pulsing" aria-hidden="true">
           <div class="inv-document-placeholder"><span></span><span></span><span></span><span></span></div>
         </div>
-        <div class="inv-preview t-skel-content"><p>Select a PDF to preview it.</p></div>
+        <div class="inv-preview inv-scroll-frame t-skel-content" role="region" aria-labelledby="inv-documento" tabindex="0"><p>Select a PDF to preview it.</p></div>
       </div>
     </section>
     <section>
@@ -110,6 +196,8 @@ page 6 (
           <label><span>Field status</span><select class="inv-field-filter" disabled>
             <option value="">All statuses</option>
             <option value="found">Found</option>
+            <option value="review">Needs review</option>
+              <option value="approved">Approved</option>
             <option value="absent">Missing</option>
             <option value="ambiguous">Ambiguous</option>
             <option value="invalid">Invalid</option>
@@ -120,11 +208,21 @@ page 6 (
         <div class="t-skel-skeleton is-pulsing" aria-hidden="true">
           <div></div><div></div><div></div><div></div><div></div>
         </div>
-        <div class="inv-results t-skel-content" role="region" aria-labelledby="inv-campos" tabindex="0"></div>
+        <div class="inv-results inv-scroll-frame t-skel-content" role="region" aria-labelledby="inv-campos" tabindex="0"></div>
       </div>
     </section>
   </div>
 </div>
+<dialog id="inv-pdf-exit" class="inv-batch-dialog" data-review aria-labelledby="inv-pdf-exit-heading" aria-describedby="inv-pdf-exit-description">
+  <div class="inv-batch-dialog-body">
+    <h2 id="inv-pdf-exit-heading">Exit review view?</h2>
+    <p id="inv-pdf-exit-description">Return to the form to start a new execution.</p>
+    <div class="inv-review-actions">
+      <button type="button" class="t-Button" data-cancel autofocus>Cancel</button>
+      <button type="button" class="t-Button t-Button--hot" data-accept>Accept</button>
+    </div>
+  </div>
+</dialog>
 ```
         }
         layout {
@@ -167,6 +265,10 @@ declare
     apex_json.close_object;
   end;
 begin
+  if trim(apex_application.g_x06) is null then
+    reject_upload('Choose a template before starting extraction.');
+    return;
+  end if;
   if not regexp_like(nvl(upload_id_,'!'),'^[0-9a-f-]{36}$') or part_ is null
      or part_ != trunc(part_) or part_ not between 0 and 31 or nvl(last_,'!') not in ('Y','N') then
     reject_upload('The upload sequence is invalid. Run extraction again.');
@@ -223,9 +325,9 @@ begin
     dbms_lob.append(b,piece.blob001);
   end loop;
   dbms_lob.append(b,piece_);
-  inv_data.inv_upload.test_pdf(filename_,b,id_);
+  inv_data.inv_upload.test_pdf(filename_,b,id_,apex_application.g_x06);
   apex_collection.create_or_truncate_collection('INV_UI_TEST');
-  apex_collection.add_member(p_collection_name=>'INV_UI_TEST',p_c001=>id_,p_c003=>filename_,p_blob001=>b);
+  apex_collection.add_member(p_collection_name=>'INV_UI_TEST',p_c001=>id_,p_c003=>filename_);
   apex_collection.delete_collection(staging_);
   apex_json.open_object;
   apex_json.write('tracking',id_);
@@ -244,21 +346,20 @@ end;
         source {
             plsqlCode:
 ```plsql
-declare t sys_refcursor; f sys_refcursor; p sys_refcursor; l sys_refcursor; id_ varchar2(80); template_ varchar2(100); begin
+declare t sys_refcursor; f sys_refcursor; p sys_refcursor; l sys_refcursor; id_ varchar2(80); begin
  select max(c001) into id_ from apex_collections where collection_name='INV_UI_TEST'
    and (apex_application.g_x01 is null or c001=apex_application.g_x01);
- select max(name) into template_ from inv_data.inv_v_test_templates;
  apex_json.open_object; apex_json.write('tracking',id_);
- apex_json.write('templateName',template_);
  if id_ is not null then
   open t for select filename,state,stage,error_code,template_name from inv_data.inv_v_tests where test_id=id_;
-  open f for select label,field_key,status,original_text,normalized_text,page_no,method,evidence,evidence_box,anchor_text from inv_data.inv_v_test_fields where test_id=id_ order by field_key;
+  open f for select label,field_key,status,original_text,normalized_text,effective_value,review_state,page_no,method,evidence,evidence_box,anchor_text
+    from inv_data.inv_v_test_fields where test_id=id_ order by field_key;
   open p for select page_no,width_px,height_px,method,fragment_total,fragment_shown,fragment_truncated,
     apex_page.get_url(p_page=>9,p_items=>'P9_TEST_ID,P9_PAGE',p_values=>id_||','||to_char(page_no)) image_url
     from inv_data.inv_v_test_pages where test_id=id_ order by page_no;
   open l for select page_no,fragment_no,text_value,evidence_box,text_truncated,method from inv_data.inv_v_test_fragments where test_id=id_ order by page_no,fragment_no;
   apex_json.write('items',t); apex_json.write('fields',f); apex_json.write('pages',p); apex_json.write('lines',l);
-  apex_json.write('preview',apex_page.get_url(p_page=>8,p_items=>'P8_TEST_ID',p_values=>id_));
+  apex_json.write('preview',apex_page.get_url(p_page=>8,p_request=>'VIEW_PDF',p_items=>'P8_TEST_ID',p_values=>id_));
  end if;
  apex_json.close_object;
 end;

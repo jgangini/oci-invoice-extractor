@@ -5,7 +5,7 @@ import time
 
 from .documents import InputError, page_texts, recognize
 from .fields import extract
-from .geometry import ocr_lines, preview_pages
+from .geometry import ocr_lines, preview_pages, vision_pages
 
 
 class DocumentError(Exception):
@@ -45,9 +45,13 @@ def _serve(channel):
             request = channel.recv()
             if request is None:
                 return
-            data, template, track = request
+            operation, data, options = request
             try:
-                result = _extract_document(data, template, channel if track else None)
+                if operation == "vision":
+                    result = vision_pages(data, options)
+                else:
+                    template, track = options
+                    result = _extract_document(data, template, channel if track else None)
                 channel.send((True, result))
             except InputError as exc:
                 channel.send((False, str(exc)))
@@ -60,12 +64,23 @@ def _serve(channel):
 
 
 class DocumentWorker:
-    def __init__(self, seconds=150):
+    def __init__(self, seconds=150, *, vision=None):
         self.seconds = seconds
+        self.vision = vision
         self.process = None
         self.channel = None
 
     def extract(self, data, template, on_stage=None):
+        result = self._request(("extract", data, (template, on_stage is not None)), self.seconds, on_stage)
+        if self.vision is not None:
+            fields = result if on_stage is None else result[0]
+            try:
+                self.vision(fields, template, lambda preferred: self._request(("vision", data, preferred), 12))
+            except DocumentError:
+                logging.getLogger(__name__).warning("vision_render_unavailable")
+        return result
+
+    def _request(self, request, seconds, on_stage=None):
         if self.process is None:
             context = multiprocessing.get_context("spawn")
             self.channel, child = context.Pipe()
@@ -73,8 +88,8 @@ class DocumentWorker:
             self.process.start()
             child.close()
         try:
-            self.channel.send((data, template, on_stage is not None))
-            deadline = time.monotonic() + self.seconds
+            self.channel.send(request)
+            deadline = time.monotonic() + seconds
             while self.channel.poll(max(0, deadline - time.monotonic())):
                 ok, result = self.channel.recv()
                 if ok != "stage":

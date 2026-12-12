@@ -137,17 +137,52 @@ def install_data(session, outputs, operator, object_base_url, catalog):
         for name in ("schema", "api", "uploads", "grants"):
             execute_script(cur, name)
         cur.execute("""merge into inv_settings t using
-            (select 1 id,:url invoke_url,:prefix source_prefix,:base object_base_url from dual) s on (t.id=s.id)
-            when matched then update set t.invoke_url=s.invoke_url,t.source_prefix=s.source_prefix,t.object_base_url=s.object_base_url
-            when not matched then insert(id,invoke_url,source_prefix,object_base_url)
-            values(s.id,s.invoke_url,s.source_prefix,s.object_base_url)""",
-            url=outputs["function_invoke_url"], prefix=outputs["source_prefix"], base=object_base_url)
+            (select 1 id,:url invoke_url,:prefix source_prefix,:base object_base_url,
+                :compartment deployment_compartment_id from dual) s on (t.id=s.id)
+            when matched then update set t.invoke_url=s.invoke_url,t.source_prefix=s.source_prefix,
+                t.object_base_url=s.object_base_url,t.deployment_compartment_id=s.deployment_compartment_id
+            when not matched then insert(id,invoke_url,source_prefix,object_base_url,deployment_compartment_id)
+            values(s.id,s.invoke_url,s.source_prefix,s.object_base_url,s.deployment_compartment_id)""",
+            url=outputs["function_invoke_url"], prefix=outputs["source_prefix"], base=object_base_url,
+            compartment=outputs["deployment_compartment_id"])
         cur.setinputsizes(catalog=oracledb.DB_TYPE_CLOB)
         execute_script(cur, "seed", catalog=catalog)
         cur.execute("""merge into inv_operator t using (select :name username from dual) s on (t.username=s.username)
             when not matched then insert(username,permission) values(s.username,'ADMIN')""", name=operator)
         if scalar(cur, "select count(*) from user_objects where status='INVALID'"):
             raise RuntimeError("Invalid database objects")
+    session.commit()
+
+
+def record_vision_inventory(session, cfg, compartment):
+    import oci
+    import oracledb
+    from oci._vendor.requests.exceptions import RequestException
+
+    region = cfg["region"]
+    client = oci.generative_ai.GenerativeAiClient(cfg, timeout=(3, 8),
+                                                  retry_strategy=oci.retry.NoneRetryStrategy())
+    discover = getattr(client, "list_model_discovery", None)
+    if discover is None:
+        return
+    try:
+        discoveries = oci.pagination.list_call_get_all_results(
+            discover, compartment, region=[region], serving_mode=["ON_DEMAND"],
+            is_deprecated=False, is_on_demand_retired=False, limit=100).data
+    except (oci.exceptions.ServiceError, RequestException):
+        return
+    inventory = {model.model_id: model.model_access for model in discoveries
+                 if model.model_id and model.model_access in ("HOSTED", "PROXY")
+                 and any(item.input == "IMAGE" and item.output == "TEXT" for item in model.modality_support or [])
+                 and any(item.region == region and "ON_DEMAND" in (item.serving_modes or [])
+                         for item in model.availability or [])}
+    with session.cursor() as cur:
+        cur.setinputsizes(inventory=oracledb.DB_TYPE_CLOB)
+        cur.execute("""update inv_settings set vision_model_inventory=json_object(
+                         'checkedAt' value to_char(sys_extract_utc(systimestamp),'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                         'models' value :inventory format json returning clob)
+                       where id=1 and deployment_compartment_id=:compartment""", compartment=compartment,
+                    inventory=json.dumps([{"id": model, "access": inventory[model]} for model in sorted(inventory)]))
     session.commit()
 
 
@@ -289,6 +324,7 @@ def install(stages):
         stages.append("data model and template installation")
         with schema_session(admin, "INV_DATA", admin_password, dsn) as owner:
             install_data(owner, outputs, operator, object_base_url, catalog)
+            record_vision_inventory(owner, cfg, outputs["deployment_compartment_id"])
         stages.append("APEX workspace and user setup")
         create_workspace(admin, operator, operator_password)
         stages.append("APEX application import")

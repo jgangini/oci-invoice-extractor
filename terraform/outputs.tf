@@ -13,6 +13,7 @@ output "db_dsn" {
 output "apex_base_url" { value = local.database_urls[0].apex_url }
 output "bucket_name" { value = local.source_bucket.name }
 output "bucket_compartment_id" { value = local.source_bucket.compartment_id }
+output "deployment_compartment_id" { value = var.compartment_ocid }
 output "object_namespace" { value = var.objectstorage_namespace }
 output "source_prefix" { value = var.source_prefix }
 output "event_rule_id" { value = oci_events_rule.ingest.id }
@@ -37,9 +38,9 @@ output "deploy_studio_resource_labels" {
     "oci_database_autonomous_database.invoices[0]" = "Autonomous AI Database"
     "oci_functions_application.invoices[0]"        = "Invoice Functions application"
     "oci_functions_function.extractor"             = "Invoice extraction function"
-    "oci_identity_policy.delivery"                 = "Function invocation policy"
-    "oci_identity_policy.source_objects"           = "Invoice object access policy"
-    "oci_identity_policy.runtime_secret"           = "Function secret access policy"
+    "oci_identity_policy.delivery[0]"              = "Function invocation policy"
+    "oci_identity_policy.source_objects[0]"        = "Invoice object access policy"
+    "oci_identity_policy.runtime_secret[0]"        = "Function secret access policy"
     "oci_events_rule.ingest"                       = "ZIP ingestion rule"
     "oci_logging_log_group.invoices[0]"            = "Invoice log group"
     "oci_logging_log.function[0]"                  = "Function invocation log"

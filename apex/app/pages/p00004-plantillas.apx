@@ -10,25 +10,115 @@ page 4 (
         pageAccessProtection: argumentsMustHaveChecksum
     }
     javaScript {
-        fileUrls: #APP_FILES#invoice-editor.js?v=2
+        fileUrls: #APP_FILES#invoice-editor.js?v=7
         executeWhenPageLoads: InvoiceEditor.start();
     }
+    css {
+        inline:
+        ```css
+        .inv-template-editor {
+          --inv-ink: #292724;
+          --inv-secondary: #56514d;
+          --inv-muted: #56514d;
+          --inv-line: #e6e2de;
+          --inv-strong-line: #b9b2ac;
+          --inv-surface: #fff;
+          --inv-wash: #f7f5f3;
+          --inv-focus: #56514d;
+          --inv-green: #292724;
+        }
+        .inv-template-editor .inv-template-grid {
+          inline-size: 100%;
+          border-collapse: separate;
+          border-spacing: 0;
+          background: var(--inv-surface);
+        }
+        .inv-template-editor .inv-template-grid :is(th, td) {
+          padding: .55rem .65rem;
+          border-block-end: 1px solid var(--inv-line);
+          text-align: start;
+          vertical-align: middle;
+          overflow-wrap: anywhere;
+        }
+        .inv-template-editor .inv-template-grid th {
+          position: sticky;
+          inset-block-start: 0;
+          z-index: 1;
+          background: var(--inv-wash);
+          color: var(--inv-secondary);
+          font-size: .8125rem;
+          font-weight: 650;
+        }
+        .inv-template-editor .inv-template-grid td { font-size: .875rem; }
+        .inv-template-editor .inv-template-grid tr:last-child td { border-block-end: 0; }
+        .inv-template-editor .inv-template-grid :is(th, td):first-child {
+          text-align: center;
+          inline-size: 2.5rem;
+          font-variant-numeric: tabular-nums;
+        }
+        .inv-template-editor .inv-template-grid td[colspan] { text-align: start; }
+        .inv-template-editor .inv-template-grid tr:hover td { background: var(--inv-wash); }
+        .inv-template-editor .inv-template-scroll {
+          min-inline-size: 0;
+          max-block-size: 65dvh;
+        }
+        .inv-template-editor .inv-template-scroll:focus:not(:focus-visible) { outline: none; }
+        .inv-template-editor .inv-template-scroll:focus { box-shadow: none; }
+        .inv-template-editor .inv-template-scroll:focus-visible { outline-offset: -2px; }
+        .inv-template-editor .inv-template-actions-cell {
+          inline-size: 1%;
+          white-space: nowrap;
+        }
+        .inv-template-editor .inv-template-actions-cell .inv-template-icon + .inv-template-icon { margin-inline-start: .375rem; }
+        .inv-template-editor .inv-template-icon {
+          display: inline-grid;
+          place-items: center;
+          inline-size: 2.25rem;
+          block-size: 2.25rem;
+          min-block-size: 2.25rem;
+          padding: 0;
+          vertical-align: middle;
+          color: var(--inv-ink);
+          border: 1px solid var(--inv-line);
+          border-radius: .375rem;
+        }
+        .inv-template-editor .inv-template-icon:hover {
+          color: var(--inv-ink);
+          background: var(--inv-wash);
+          border-color: var(--inv-secondary);
+        }
+        .inv-template-editor #inv-message:not(:empty) { margin-block: .65rem 0; }
+        ```
+    }
     region editor (
-        name: Template editor
+        name: Templates
         type: staticContent
         source {
             htmlCode:
 ```html
-<div id="invoice-editor" class="inv-console">
-  <div class="inv-toolbar">
-    <button type="button" id="inv-import">Import JSON</button>
-    <input id="inv-json-file" type="file" accept=".json,application/json" hidden>
+<div id="invoice-editor" class="inv-console inv-template-editor">
+  <template id="inv-icon-edit"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L9.37 16.633a2 2 0 0 1-.845.505l-3.01.88a.5.5 0 0 1-.62-.62l.88-3.01a2 2 0 0 1 .506-.844z"/><path d="m15 5 3 3"/></svg></template>
+  <template id="inv-icon-download"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg></template>
+  <template id="inv-icon-remove"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></template>
+  <dialog id="inv-template-delete" class="inv-batch-dialog" data-review aria-labelledby="inv-template-delete-heading">
+    <div class="inv-batch-dialog-body">
+      <h2 id="inv-template-delete-heading">Delete template?</h2>
+      <p>Remove <strong data-template-name></strong> and its fields from Templates. New files in its source folder will stop processing. Existing executions keep their original template.</p>
+      <p role="alert"></p>
+      <div class="inv-review-actions">
+        <button type="button" class="t-Button" data-cancel autofocus>Cancel</button>
+        <button type="button" class="t-Button t-Button--hot" data-confirm>Delete</button>
+      </div>
+    </div>
+  </dialog>
+  <input id="inv-json-file" type="file" accept=".json,application/json" hidden>
+  <div class="inv-template-scroll inv-scroll-frame" role="region" aria-label="Saved templates" tabindex="0">
+    <table class="inv-template-grid" aria-label="Saved templates">
+      <thead><tr><th scope="col">#</th><th scope="col">Template</th><th scope="col">Source prefix</th><th scope="col">Fields</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+      <tbody id="inv-template-list"><tr><td colspan="6">Loading templates…</td></tr></tbody>
+    </table>
   </div>
-  <div class="inv-pair"><label>Template name<input id="inv-name" maxlength="100" required></label></div>
-  <div class="inv-toolbar"><h2>Fields</h2><button type="button" id="inv-add">Add field</button></div>
-  <div id="inv-fields"></div>
-  <div class="inv-toolbar"><button type="button" id="inv-save" class="inv-primary">Save template</button><button type="button" id="inv-download">Download JSON</button></div>
-  <p id="inv-message" role="status"></p>
+  <p id="inv-message" role="status" aria-live="polite"></p>
 </div>
 ```
         }
@@ -40,6 +130,44 @@ page 4 (
             template: @/standard
         }
     )
+    button add_template (
+        buttonName: ADD_TEMPLATE
+        label: Add
+        layout {
+            sequence: 10
+            region: @editor
+            slot: edit
+        }
+        appearance {
+            buttonTemplate: @/text
+            hot: true
+            cssClasses: inv-template-add
+        }
+        behavior {
+            action: redirectThisApp
+            target: {
+                page: 11
+                clearCache: 11
+            }
+        }
+    )
+    button import_template (
+        buttonName: IMPORT_TEMPLATE
+        label: Import
+        layout {
+            sequence: 20
+            region: @editor
+            slot: edit
+        }
+        appearance {
+            buttonTemplate: @/text
+            hot: true
+            cssClasses: inv-template-import
+        }
+        behavior {
+            action: definedByDynamicAction
+        }
+    )
     process abrir (
         name: ABRIR
         type: executeCode
@@ -47,9 +175,32 @@ page 4 (
             plsqlCode:
 ```plsql
 declare data_ clob; begin
-  select definition into data_ from inv_data.inv_v_templates;
-  apex_json.open_object; apex_json.write('definition',data_); apex_json.close_object;
-exception when no_data_found then apex_json.open_object; apex_json.close_object;
+  if apex_application.g_x01 is not null then
+    select definition into data_ from inv_data.inv_v_templates
+      where version_id=to_number(apex_application.g_x01 default null on conversion error);
+  end if;
+  apex_json.open_object;
+  if data_ is not null then
+    apex_json.write('definition',data_);
+  else
+    apex_json.write('createUrl',apex_page.get_url(p_page=>11,p_clear_cache=>'11'));
+    apex_json.open_array('templates');
+    for r in (select version_id,name,prefix,field_count from inv_data.inv_v_templates order by name) loop
+      apex_json.open_object;
+      apex_json.write('id',to_char(r.version_id));
+      apex_json.write('name',r.name);
+      apex_json.write('prefix',r.prefix);
+      apex_json.write('count',r.field_count);
+      apex_json.write('editUrl',apex_page.get_url(
+        p_page=>11,p_clear_cache=>'11',p_items=>'P11_TEMPLATE',p_values=>to_char(r.version_id)
+      ));
+      apex_json.close_object;
+    end loop;
+    apex_json.close_array;
+  end if;
+  apex_json.close_object;
+exception when no_data_found then
+  raise_application_error(-20011,'The template has changed. Reload the list and try again.');
 end;
 ```
         }
@@ -58,30 +209,32 @@ end;
             point: ajaxCallback
         }
     )
-    process guardar (
-        name: GUARDAR
+    process delete_template (
+        name: DELETE_TEMPLATE
         type: executeCode
         source {
             plsqlCode:
-```plsql
-declare c clob; v number; begin
-  dbms_lob.createtemporary(c,true);
-  for i in 1..apex_application.g_f01.count loop
-    if dbms_lob.getlength(c) + length(apex_application.g_f01(i)) > 250000 then
-      raise_application_error(-20011,'The template exceeds 250,000 characters.');
-    end if;
-    c:=c || apex_application.g_f01(i);
-  end loop;
-  inv_data.inv_ui.save_template(c,v);
-  apex_json.open_object; apex_json.write('id',v); apex_json.close_object;
-exception when dup_val_on_index then raise_application_error(-20011,'Each field key must be unique.');
-end;
-```
+            ```plsql
+            declare removed_ boolean;
+            begin
+              begin
+                inv_data.inv_ui.delete_template(to_number(apex_application.g_x01 default null on conversion error));
+                commit;
+                removed_ := true;
+              exception when others then
+                rollback;
+                if sqlcode<>-20011 then raise; end if;
+                removed_ := false;
+              end;
+              apex_json.open_object;
+              apex_json.write('removed',removed_);
+              apex_json.close_object;
+            end;
+            ```
         }
         execution {
-            sequence: 10
+            sequence: 20
             point: ajaxCallback
         }
     )
-
 )

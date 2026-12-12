@@ -182,6 +182,13 @@
         ]
       },
       {
+        "id": "iam",
+        "title": "Identity and Access Management (IAM)",
+        "items": [
+          {"kind": "field", "name": "iam_policy_mode", "span": 2}
+        ]
+      },
+      {
         "id": "apex",
         "title": "APEX access",
         "items": [
@@ -352,6 +359,17 @@
         "required": true,
         "options_source": "oci_active_functions_applications",
         "visible_when": {"field": "function_application_mode", "equals": "existing"}
+      },
+      {
+        "name": "iam_policy_mode",
+        "label": "IAM policy mode",
+        "type": "select",
+        "required": true,
+        "default": "create",
+        "options": [
+          {"value": "create", "label": "Create IAM policies"},
+          {"value": "existing", "label": "Use existing IAM policies"}
+        ]
       },
       {
         "name": "network_mode",
