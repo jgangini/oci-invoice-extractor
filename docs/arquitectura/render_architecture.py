@@ -53,7 +53,7 @@ def replace_once(path, original, replacement):
     text = path.read_text(encoding="utf-8")
     if text.count(original) != 1:
         raise ValueError(f"Archify renderer changed at {path.name}")
-    path.write_text(text.replace(original, replacement), encoding="utf-8")
+    path.write_text(text.replace(original, replacement), encoding="utf-8", newline="\n")
 
 
 def configure_dark_viewer(template):
