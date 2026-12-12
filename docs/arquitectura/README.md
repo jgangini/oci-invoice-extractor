@@ -5,6 +5,8 @@
 
 Los JSON editables fijan la revisión del código que respalda los diagramas. La arquitectura describe los recursos y flujos del despliegue definidos en Terraform y el instalador.
 
+![Arquitectura OCI con Generative AI en tema oscuro](../assets/oci-invoice-extractor-architecture.png)
+
 ## Del despliegue a la primera factura
 
 | Etapa | Qué hace |
@@ -29,7 +31,7 @@ Desde la raíz del repositorio, asignar a `$archify` la carpeta de la skill Arch
 
 ```powershell
 uv run --locked python docs/arquitectura/render_architecture.py $archify --out-dir build/archify/arquitectura-revision
-node "$archify/bin/archify.mjs" finalize erd docs/modelo/inv-data.erd.json docs/modelo/inv-data.html --repo-root . --quality standard --out-dir build/archify/modelo-revision --json
+uv run --locked python docs/arquitectura/render_architecture.py $archify --erd --out-dir build/archify/modelo-revision
 ```
 
 Usar una carpeta de evidencia nueva cuando cambie un diagrama. El generador de arquitectura prepara una copia temporal de Archify y carga solo los contornos SVG de `assets/`. Los iconos son blancos en el tema oscuro y usan tinta oscura en el tema claro para conservar el contraste. Los derechos de los iconos pertenecen a Oracle. [Toolkit de Oracle](https://docs.oracle.com/en-us/iaas/Content/General/Reference/graphicsfordiagrams.htm) · [Aviso de los recursos](assets/licenses/oci-NOTICE.txt)

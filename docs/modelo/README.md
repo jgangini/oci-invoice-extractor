@@ -4,6 +4,8 @@
 
 Descarga el HTML para abrir el diagrama interactivo en un navegador. Incluye las 16 tablas, sus columnas, las claves foráneas y los enlaces al DDL de la revisión documentada.
 
+![Modelo de datos de Invoice Extractor en tema oscuro](../assets/oci-invoice-extractor-data-model.png)
+
 | Área | Tablas | Qué conservan |
 | --- | --- | --- |
 | Acceso y configuración | `INV_OPERATOR`, `INV_SETTINGS`, `INV_EXTRACTION_SETTING` | Roles de operador, configuración de la instalación y preferencias de visión. |
