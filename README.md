@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/Licencia-MIT-165D63?style=flat-square" alt="Licencia MIT"></a>
-  <a href="https://github.com/jgangini/oci-invoice-extractor/releases/tag/v0.3.17"><img src="https://img.shields.io/badge/release-v0.3.17-007EC6?style=flat-square" alt="Release v0.3.17"></a>
+  <a href="https://github.com/jgangini/oci-invoice-extractor/releases/latest"><img src="https://img.shields.io/github/v/release/jgangini/oci-invoice-extractor?style=flat-square" alt="Última release"></a>
 </p>
 
 <p align="center"><strong>Tecnologías</strong></p>
