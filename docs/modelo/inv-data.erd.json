@@ -3,23 +3,22 @@
   "diagram_type": "erd",
   "meta": {
     "title": "Modelo de datos de extracción de facturas",
-    "subtitle": "INV_DATA · Catálogo, documentos, resultados y aprobaciones",
+    "subtitle": "INV_DATA · Plantillas, ingesta, extracción y revisión",
     "locale": "es",
     "output": "docs/modelo/inv-data.html",
     "quality_profile": "standard",
     "views": [
       {
         "id": "config",
-        "label": "Configuración",
+        "label": "Configuración y rutas",
         "focus": [
           "inv_operator",
           "inv_settings",
+          "inv_extraction_setting",
           "inv_route",
-          "inv_target",
-          "inv_template",
-          "inv_field"
+          "inv_target"
         ],
-        "note": "La ruta vincula un prefijo con un destino. Los trabajos nuevos usan el catálogo vigente al ingresar."
+        "note": "Los prefijos de Object Storage determinan la versión de plantilla y el destino. La configuración de visión se selecciona por instalación."
       },
       {
         "id": "lote",
@@ -27,37 +26,38 @@
         "focus": [
           "inv_batch",
           "inv_document",
+          "inv_doc_checkpoint",
           "inv_run",
-          "inv_result",
-          "inv_doc_checkpoint"
+          "inv_result"
         ],
-        "note": "Cada generación procesa los miembros PDF del lote y conserva los valores obtenidos."
+        "note": "La recepción identifica la revisión del ZIP. Los documentos y cada ejecución por generación conservan la versión de plantilla."
       },
       {
         "id": "aprobacion",
-        "label": "Revisión de un campo",
+        "label": "Revisión de campos del ZIP",
         "focus": [
           "inv_field",
           "inv_run",
           "inv_result",
           "inv_review"
         ],
-        "note": "La revisión registra el valor aprobado y el motivo. La extracción original permanece disponible."
+        "note": "El valor aprobado se registra por separado y se puede comparar con extracciones posteriores."
       },
       {
-        "id": "prueba",
-        "label": "Prueba y evidencia",
+        "id": "directo",
+        "label": "Extracción directa",
         "focus": [
           "inv_pdf_test",
           "inv_test_page",
+          "inv_direct_review",
           "inv_template"
         ],
-        "note": "Cada prueba conserva su definición. La miniatura y los fragmentos reconocidos permiten localizar la evidencia."
+        "note": "El original se identifica en Object Storage. La base guarda resultados, evidencia de página y decisiones de revisión."
       }
     ],
     "repository": {
       "url": "https://github.com/jgangini/oci-invoice-extractor.git",
-      "revision": "03332e5905bd28c40048ea4c5b28a88c26634e21"
+      "revision": "d4aa00363cd6e8f052f7fc8c8875f887f6616f98"
     }
   },
   "layout": {
@@ -95,9 +95,10 @@
     {
       "id": "inv_settings",
       "label": "INV_SETTINGS",
-      "tag": "Acceso",
+      "tag": "Configuración",
       "row": 1,
       "col": 4,
+      "width": 322,
       "attributes": [
         {
           "name": "id",
@@ -115,18 +116,25 @@
         {
           "name": "object_base_url",
           "type": "VARCHAR2(2048)"
+        },
+        {
+          "name": "deployment_compartment_id",
+          "type": "VARCHAR2(255)"
+        },
+        {
+          "name": "vision_model_inventory",
+          "type": "CLOB"
+        },
+        {
+          "name": "templates_seeded",
+          "type": "NUMBER(1)"
         }
       ],
       "sources": [
         {
           "path": "database/schema.sql",
           "line": 6,
-          "end_line": 8
-        },
-        {
-          "path": "database/schema.sql",
-          "line": 79,
-          "end_line": 84
+          "end_line": 11
         }
       ]
     },
@@ -150,8 +158,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 24,
-          "end_line": 26
+          "line": 34,
+          "end_line": 36
         }
       ]
     },
@@ -183,8 +191,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 28,
-          "end_line": 31
+          "line": 38,
+          "end_line": 41
         }
       ]
     },
@@ -222,13 +230,13 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 10,
-          "end_line": 15
+          "line": 20,
+          "end_line": 25
         },
         {
           "path": "database/api.sql",
-          "line": 7,
-          "end_line": 39
+          "line": 313,
+          "end_line": 337
         }
       ]
     },
@@ -269,8 +277,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 17,
-          "end_line": 22
+          "line": 27,
+          "end_line": 32
         }
       ]
     },
@@ -280,6 +288,7 @@
       "tag": "Recepción",
       "row": 0,
       "col": 1,
+      "width": 356,
       "attributes": [
         {
           "name": "batch_id",
@@ -291,18 +300,15 @@
         },
         {
           "name": "object_key",
-          "type": "VARCHAR2(1024 BYTE)",
-          "key": "uk"
+          "type": "VARCHAR2(1024 BYTE)"
         },
         {
           "name": "etag",
-          "type": "VARCHAR2(128)",
-          "key": "uk"
+          "type": "VARCHAR2(128)"
         },
         {
           "name": "source_version",
-          "type": "VARCHAR2(256)",
-          "key": "uk"
+          "type": "VARCHAR2(256)"
         },
         {
           "name": "route_prefix",
@@ -342,18 +348,31 @@
         {
           "name": "created_at",
           "type": "TIMESTAMP WITH TIME ZONE"
+        },
+        {
+          "name": "history_hidden_at",
+          "type": "TIMESTAMP WITH TIME ZONE"
+        },
+        {
+          "name": "history_hidden_by",
+          "type": "VARCHAR2(255)"
         }
       ],
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 33,
-          "end_line": 44
+          "line": 43,
+          "end_line": 52
+        },
+        {
+          "path": "database/schema.sql",
+          "line": 54,
+          "end_line": 55
         },
         {
           "path": "database/api.sql",
-          "line": 72,
-          "end_line": 99
+          "line": 138,
+          "end_line": 166
         }
       ]
     },
@@ -399,8 +418,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 46,
-          "end_line": 50
+          "line": 57,
+          "end_line": 61
         }
       ]
     },
@@ -458,8 +477,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 52,
-          "end_line": 58
+          "line": 63,
+          "end_line": 69
         }
       ]
     },
@@ -535,8 +554,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 60,
-          "end_line": 67
+          "line": 71,
+          "end_line": 78
         }
       ]
     },
@@ -578,8 +597,13 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 69,
-          "end_line": 73
+          "line": 94,
+          "end_line": 98
+        },
+        {
+          "path": "database/api.sql",
+          "line": 554,
+          "end_line": 571
         }
       ]
     },
@@ -587,7 +611,7 @@
       "id": "inv_doc_checkpoint",
       "label": "INV_DOC_CHECKPOINT",
       "width": 314,
-      "tag": "Lotes",
+      "tag": "Control por documento",
       "row": 0,
       "col": 3,
       "attributes": [
@@ -617,17 +641,18 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 86,
-          "end_line": 90
+          "line": 117,
+          "end_line": 121
         }
       ]
     },
     {
       "id": "inv_pdf_test",
       "label": "INV_PDF_TEST",
-      "tag": "Prueba PDF",
+      "tag": "Procesamiento directo",
       "row": 2,
       "col": 0,
+      "width": 336,
       "attributes": [
         {
           "name": "test_id",
@@ -679,25 +704,51 @@
         {
           "name": "updated_at",
           "type": "TIMESTAMP WITH TIME ZONE"
+        },
+        {
+          "name": "object_key",
+          "type": "VARCHAR2(1024 BYTE)",
+          "key": "uk"
+        },
+        {
+          "name": "object_etag",
+          "type": "VARCHAR2(128)"
+        },
+        {
+          "name": "object_version",
+          "type": "VARCHAR2(256)"
+        },
+        {
+          "name": "history_hidden_at",
+          "type": "TIMESTAMP WITH TIME ZONE"
+        },
+        {
+          "name": "history_hidden_by",
+          "type": "VARCHAR2(255)"
         }
       ],
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 92,
-          "end_line": 99
+          "line": 123,
+          "end_line": 132
+        },
+        {
+          "path": "database/schema.sql",
+          "line": 141,
+          "end_line": 141
         },
         {
           "path": "database/uploads.sql",
-          "line": 38,
-          "end_line": 63
+          "line": 125,
+          "end_line": 154
         }
       ]
     },
     {
       "id": "inv_test_page",
       "label": "INV_TEST_PAGE",
-      "tag": "Evidencia",
+      "tag": "Evidencia y revisión directa",
       "row": 3,
       "col": 0,
       "attributes": [
@@ -747,13 +798,88 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 103,
-          "end_line": 108
+          "line": 167,
+          "end_line": 175
+        }
+      ]
+    },
+    {
+      "id": "inv_extraction_setting",
+      "label": "INV_EXTRACTION_SETTING",
+      "tag": "Configuración",
+      "row": 2,
+      "col": 4,
+      "attributes": [
+        {
+          "name": "setting_key",
+          "type": "VARCHAR2(24)",
+          "key": "pk"
         },
         {
+          "name": "setting_value",
+          "type": "VARCHAR2(255)"
+        }
+      ],
+      "sources": [
+        {
           "path": "database/schema.sql",
-          "line": 110,
-          "end_line": 118
+          "line": 13,
+          "end_line": 18
+        }
+      ]
+    },
+    {
+      "id": "inv_direct_review",
+      "label": "INV_DIRECT_REVIEW",
+      "tag": "Evidencia y revisión directa",
+      "row": 3,
+      "col": 1,
+      "attributes": [
+        {
+          "name": "test_id",
+          "type": "VARCHAR2(32)",
+          "key": [
+            "pk",
+            "fk"
+          ],
+          "references": "inv_pdf_test.test_id"
+        },
+        {
+          "name": "field_key",
+          "type": "VARCHAR2(64)",
+          "key": "pk"
+        },
+        {
+          "name": "decision",
+          "type": "VARCHAR2(8)"
+        },
+        {
+          "name": "approved_value",
+          "type": "VARCHAR2(2000 CHAR)"
+        },
+        {
+          "name": "reason",
+          "type": "VARCHAR2(500 CHAR)"
+        },
+        {
+          "name": "actor",
+          "type": "VARCHAR2(255)"
+        },
+        {
+          "name": "created_at",
+          "type": "TIMESTAMP WITH TIME ZONE"
+        }
+      ],
+      "sources": [
+        {
+          "path": "database/schema.sql",
+          "line": 145,
+          "end_line": 152
+        },
+        {
+          "path": "database/api.sql",
+          "line": 350,
+          "end_line": 380
         }
       ]
     }
@@ -875,39 +1001,48 @@
       "fromOptional": true,
       "toCardinality": "one",
       "identifying": true
+    },
+    {
+      "id": "direct_review_test",
+      "from": "inv_direct_review",
+      "to": "inv_pdf_test",
+      "fromCardinality": "many",
+      "fromOptional": true,
+      "toCardinality": "one",
+      "identifying": true
     }
   ],
   "cards": [
     {
       "dot": "cyan",
-      "title": "Identidad de la factura",
+      "title": "Recepción e idempotencia",
       "items": [
-        "El índice INV_BATCH_REVISION_UQ identifica el ZIP por object_key y su revisión. Usa source_version cuando existe y etag en su defecto. (batch_id, member_name) distingue cada PDF y (document_id, generation) identifica su ejecución.",
-        "La combinación (run_id, field_key) admite un resultado por campo y ejecución. Los indicadores UK marcan columnas que participan en estas restricciones compuestas."
+        "INV_BATCH_REVISION_UQ combina object_key con la versión de Object Storage o, si esta falta, con el ETag. Cada lote conserva los PDF miembros y cada documento identifica sus ejecuciones por generación.",
+        "El índice de INV_PDF_TEST exige que cada object_key no nulo sea único."
       ]
     },
     {
       "dot": "emerald",
-      "title": "Catálogo vigente y definiciones de extracción",
+      "title": "Versiones de plantilla",
       "items": [
-        "APEX edita un solo catálogo. Cada lote y prueba de PDF conserva la definición vigente al ingresar mediante version_id.",
-        "Las claves foráneas compuestas hacen que documento, ejecución, resultado y campo compartan esa definición. INV_ROUTE mantiene una referencia física de compatibilidad."
+        "Las rutas activas vinculan prefijos y plantillas. El lote y la extracción directa fijan la versión que utilizaron.",
+        "Las claves foráneas compuestas propagan la versión del lote al documento, de este a la ejecución y de la ejecución al resultado. El resultado también apunta al campo de esa versión."
       ]
     },
     {
       "dot": "violet",
-      "title": "Resultado y aprobación",
+      "title": "Revisión de resultados",
       "items": [
-        "INV_V_RESULTS recupera el resultado más reciente por documento y campo y la última aprobación humana. Una diferencia entre ambos se presenta para revisión.",
-        "Fuentes del checkout local: database/schema.sql define las tablas e índices. En database/api.sql se encuentran los paquetes INV_UI e INV_INGEST y la vista INV_V_RESULTS."
+        "La vista INV_V_RESULTS muestra el resultado más reciente por documento y campo con la última aprobación y señala discrepancias.",
+        "La revisión directa guarda una decisión por PDF y campo. La API verifica el campo contra el resultado JSON y la definición versionada."
       ]
     },
     {
       "dot": "cyan",
-      "title": "Prueba individual y seguimiento",
+      "title": "Evidencia de extracción directa",
       "items": [
-        "INV_TEST_PAGE reúne la miniatura y los fragmentos del texto nativo o de OCR. INV_PDF_TEST guarda los resultados y sus posiciones.",
-        "INV_DOC_CHECKPOINT registra inicio y fin por documento y generación. El monitor calcula el tiempo restante a partir del trabajo terminado."
+        "INV_TEST_PAGE conserva miniaturas y fragmentos de texto con su método. INV_PDF_TEST mantiene el PDF en BLOB para cargas antiguas y usa Object Storage para cargas nuevas.",
+        "Los marcadores de ocultación afectan la lista de Monitoring y conservan los datos. El borrado físico del PDF en Oracle elimina sus páginas y revisiones directas por cascada."
       ]
     }
   ]

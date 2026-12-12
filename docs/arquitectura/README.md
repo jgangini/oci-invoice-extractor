@@ -1,23 +1,27 @@
 # Diagramas de Invoice Extractor
 
-- [Arquitectura OCI](oci.html) muestra los servicios regionales y los flujos de lotes ZIP y de PDF individual.
-- [Modelo de datos](../modelo/inv-data.html) documenta las tablas físicas de `INV_DATA` y enlaza con el DDL.
+- [Arquitectura OCI](oci.html) muestra los servicios regionales, los flujos de facturas y el respaldo opcional con OCI Generative AI. Descarga el HTML para abrir el diagrama interactivo en un navegador.
+- [Modelo de datos](../modelo/README.md) explica las tablas de `INV_DATA` y enlaza con el diagrama interactivo y el DDL.
 
 Los JSON editables fijan la revisión del código que respalda los diagramas. La arquitectura describe los recursos y flujos del despliegue definidos en Terraform y el instalador.
-
-![Flujos entre Oracle APEX, Autonomous Database, OCI Functions y Object Storage](../assets/oci-invoice-extractor-architecture.png)
 
 ## Del despliegue a la primera factura
 
 | Etapa | Qué hace |
 | --- | --- |
 | Preparación | El worker de Deploy Studio valida las entradas y publica en OCIR la imagen asociada a la release. |
-| Infraestructura | OCI Resource Manager construye el plan y aprovisiona la red de Functions, la Function y las políticas IAM. Bucket, Autonomous Database y Vault se crean o se reutilizan según el formulario. |
+| Infraestructura | OCI Resource Manager construye el plan y aprovisiona la Function. La red, el bucket, Autonomous Database, Vault y las políticas IAM se crean o se reutilizan según el formulario. |
 | Instalación | El hook instala los esquemas y la aplicación APEX. Invoca la Function con una consulta de solo lectura y habilita la regla de Events si la respuesta confirma acceso a la base. |
-| Ingesta | Object Storage conserva los ZIP. OCI Events entrega las cargas nuevas a la Function, que extrae los campos y los escribe mediante `INV_FN`. Logging registra el estado de las invocaciones. |
-| Revisión | APEX presenta las evidencias y permite que el operador confirme o corrija el resultado de un lote. `INV_DATA` conserva el valor extraído y el historial de revisión. |
+| Ingesta | Object Storage conserva los ZIP y los PDF directos. OCI Events activa la Function, que extrae los campos y escribe los resultados mediante `INV_FN`. Logging registra las invocaciones. |
+| Revisión | APEX presenta la evidencia y permite confirmar o corregir los campos que requieren revisión. `INV_DATA` conserva el valor extraído y las decisiones del operador. |
 
 El bucket, Vault o la base reutilizados siguen bajo control de su propietario. Los datos de acceso del instalador y de la Function se gestionan por separado del usuario final de APEX. [Terraform](../../terraform) · [Instalador](../../deploy/hooks/post_apply.py) · [Modelo](../modelo/inv-data.html)
+
+## OCI Generative AI
+
+La Function intenta primero leer el texto nativo del PDF y usa RapidOCR cuando hace falta. Si un campo obligatorio queda ausente o inválido y el respaldo visual está habilitado, envía al servicio regional hasta tres páginas renderizadas y las definiciones de los campos que debe buscar. La Function valida los valores y la evidencia devueltos antes de guardarlos como sugerencias. APEX los presenta para revisión humana. [Worker](../../extractor/worker.py) · [Respaldo visual](../../extractor/vision.py) · [OCI Generative AI](https://docs.oracle.com/en-us/iaas/Content/generative-ai/home.htm)
+
+El respaldo visual viene desactivado. Habilitarlo requiere elegir un modelo admitido y conceder a la identidad de recursos de la Function acceso a inferencia en OCI Generative AI. Los modelos externos requieren una habilitación explícita y pueden procesar las páginas mediante el proveedor del modelo. [Configuración y revisión](../../database/api.sql) · [Políticas del despliegue](../../terraform/ingestion.tf)
 
 ## Regenerar
 
