@@ -1,29 +1,33 @@
 # Diagramas de Invoice Extractor
 
-- [Arquitectura OCI](oci.html) muestra los servicios regionales, los flujos de facturas y el respaldo opcional con OCI Generative AI. Descarga el HTML para abrir el diagrama interactivo en un navegador.
+- [Arquitectura OCI](oci.html) muestra los servicios regionales, el respaldo visual y Select AI. Descarga el HTML para abrir el diagrama interactivo en un navegador.
 - [Modelo de datos](../modelo/README.md) explica las tablas de `INV_DATA` y enlaza con el diagrama interactivo y el DDL.
 
-Los JSON editables fijan la revisión del código que respalda los diagramas. La arquitectura describe los recursos y flujos del despliegue definidos en Terraform y el instalador.
+El JSON editable fija la revisión pública del código y enlaza con Terraform, el instalador y los paquetes SQL.
 
-![Flujo entre Oracle APEX, Autonomous Database, Object Storage, Events y OCI Functions](../assets/oci-invoice-extractor-architecture.png)
+![OCI Functions y Oracle Autonomous AI Database conectan con OCI Generative AI por dos flujos distintos](../assets/oci-invoice-extractor-architecture.png)
 
 ## Del despliegue a la primera factura
 
 | Etapa | Qué hace |
 | --- | --- |
 | Preparación | El worker de Deploy Studio valida las entradas y publica en OCIR la imagen asociada a la release. |
-| Infraestructura | OCI Resource Manager construye el plan y aprovisiona la Function. La red, el bucket, Autonomous Database, Vault y las políticas IAM se crean o se reutilizan según el formulario. |
+| Infraestructura | OCI Resource Manager construye el plan y aprovisiona la Function. La red, el bucket, Oracle Autonomous AI Database, Vault y las políticas IAM se crean o se reutilizan según el formulario. |
 | Instalación | El hook instala los esquemas y la aplicación APEX. Invoca la Function con una consulta de solo lectura y habilita la regla de Events si la respuesta confirma acceso a la base. |
-| Ingesta | Object Storage conserva los ZIP y los PDF directos. OCI Events activa la Function, que extrae los campos y escribe los resultados mediante `INV_FN`. Cuando Terraform crea la aplicación de Functions, configura OCI Logging con 30 días de retención. |
+| Ingesta | Object Storage conserva los ZIP y los PDF directos. OCI Events activa la Function, que extrae los campos y escribe los resultados mediante `INV_FN`. Logging registra las invocaciones. |
 | Revisión | APEX presenta la evidencia y permite confirmar o corregir los campos que requieren revisión. `INV_DATA` conserva el valor extraído y las decisiones del operador. |
 
-OCI Events filtra por bucket, namespace y prefijo. Para un PDF directo, APEX registra la ejecución y guarda el original en `<prefijo><carpeta>/<test_id>/original/<archivo.pdf>`. El bucket, Vault o la base reutilizados siguen bajo control de su propietario. Los datos de acceso del instalador y de la Function se gestionan por separado del usuario final de APEX. [Terraform](../../terraform) · [Instalador](../../deploy/hooks/post_apply.py) · [Modelo](../modelo/inv-data.html)
+El bucket, Vault o la base reutilizados siguen bajo control de su propietario. Los datos de acceso del instalador y de la Function se gestionan por separado del usuario final de APEX. [Terraform](../../terraform) · [Instalador](../../deploy/hooks/post_apply.py) · [Modelo](../modelo/inv-data.html)
 
 ## OCI Generative AI
 
+**Oracle Autonomous AI Database** es el nombre oficial del servicio. El proyecto usa **Oracle Autonomous AI Transaction Processing**, la carga transaccional, con 26ai y el esquema `INV_DATA`. [Anuncio oficial de Oracle](https://docs.oracle.com/en-us/iaas/releasenotes/autonomous-database-serverless/2025-10-oracle-autonomous-ai-database.htm) · [Terraform](../../terraform/database.tf)
+
 La Function intenta primero leer el texto nativo del PDF y usa RapidOCR cuando hace falta. Si un campo obligatorio queda ausente o inválido y el respaldo visual está habilitado, envía al servicio regional hasta tres páginas renderizadas y las definiciones de los campos que debe buscar. La Function valida los valores y la evidencia devueltos antes de guardarlos como sugerencias. APEX los presenta para revisión humana. [Worker](../../extractor/worker.py) · [Respaldo visual](../../extractor/vision.py) · [OCI Generative AI](https://docs.oracle.com/en-us/iaas/Content/generative-ai/home.htm)
 
-El respaldo visual viene desactivado. Habilitarlo requiere elegir un modelo admitido y conceder a la identidad de recursos de la Function acceso a inferencia en OCI Generative AI. Los modelos externos requieren una habilitación explícita y pueden procesar las páginas mediante el proveedor del modelo. [Configuración y revisión](../../database/api.sql) · [Políticas del despliegue](../../terraform/ingestion.tf)
+**AI Assistant** usa `DBMS_CLOUD_AI.GENERATE` en Oracle Autonomous AI Database para llamar a `xai.grok-4.7` mediante OCI Generative AI. El modelo interpreta la pregunta usando las instrucciones y los filtros previos y devuelve filtros estructurados. La base valida esos filtros, ejecuta consultas predefinidas y entrega los resultados a APEX. El perfil se prepara opcionalmente en Deploy Studio y la activación se confirma en Settings. [Agente](../../database/query_agent.sql) · [Identidad y alcance IAM](../../terraform/ingestion.tf) · [Regiones y procesamiento de xAI](https://docs.oracle.com/en-us/iaas/Content/generative-ai/xai-grok-regions.htm)
+
+**Select AI query profile** permite preparar Grok en Ashburn, Chicago y Phoenix. Si se omite el perfil, el instalador desactiva el asistente. Terraform crea la política de inferencia cuando el stack administra IAM. Con **Use existing IAM policies**, la identidad de esa base requiere acceso de chat para el modelo. [Manifiesto de Deploy Studio](../../terraform/deploy-studio.json) · [Política de Select AI](../../terraform/ingestion.tf)
 
 ## Regenerar
 
@@ -34,4 +38,6 @@ uv run --locked python docs/arquitectura/render_architecture.py $archify --out-d
 uv run --locked python docs/arquitectura/render_architecture.py $archify --erd --out-dir build/archify/modelo-revision
 ```
 
-Usar una carpeta de evidencia nueva cuando cambie un diagrama. Para actualizar las vistas previas de GitHub, ejecutar `archify visual-check` sobre cada HTML generado y usar la captura en tema oscuro. Encuadrar el lienzo de arquitectura con su leyenda y el modelo con todas sus tablas. Revisar el fondo opaco, las conexiones y la lectura al ancho de GitHub. Guardar los PNG como `docs/assets/oci-invoice-extractor-architecture.png` y `docs/assets/oci-invoice-extractor-data-model.png`. El HTML conserva las vistas y las notas. El generador de arquitectura prepara una copia temporal de Archify y carga solo los contornos SVG de `assets/`. Los iconos son blancos en el tema oscuro y usan tinta oscura en el tema claro para conservar el contraste. Los derechos de los iconos pertenecen a Oracle. [Toolkit de Oracle](https://docs.oracle.com/en-us/iaas/Content/General/Reference/graphicsfordiagrams.htm) · [Aviso de los recursos](assets/licenses/oci-NOTICE.txt)
+Usar una carpeta de evidencia nueva cuando cambie un diagrama. Para la vista previa, ejecutar `archify visual-check` sobre el HTML, encuadrar el lienzo y la leyenda de la captura oscura y guardar el PNG en `docs/assets/oci-invoice-extractor-architecture.png`.
+
+El generador de arquitectura prepara una copia temporal de Archify y carga solo los contornos SVG de `assets/`. Los iconos son blancos en el tema oscuro y usan tinta oscura en el tema claro para conservar el contraste. Los derechos de los iconos pertenecen a Oracle. [Toolkit de Oracle](https://docs.oracle.com/en-us/iaas/Content/General/Reference/graphicsfordiagrams.htm) · [Aviso de los recursos](assets/licenses/oci-NOTICE.txt)

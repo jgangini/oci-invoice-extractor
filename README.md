@@ -27,7 +27,7 @@
   <a href="docs/modelo/README.md">Modelo de datos</a>
 </p>
 
-OCI Events entrega a OCI Functions los lotes ZIP que llegan a Object Storage. La Function registra el objeto, despacha el procesamiento y usa RapidOCR cuando el PDF tiene texto ilegible o escaneado. Autonomous Database conserva los resultados y Oracle APEX permite revisar facturas y administrar plantillas.
+OCI Events entrega a OCI Functions los lotes ZIP que llegan a Object Storage. La Function registra el objeto, despacha el procesamiento y usa RapidOCR cuando el PDF tiene texto ilegible o escaneado. Oracle Autonomous AI Database conserva los resultados y Oracle APEX permite revisar facturas y administrar plantillas.
 
 ## Desplegar en otro tenancy con Deploy Studio
 
@@ -37,9 +37,9 @@ En **Identity and Access Management (IAM)**, **Create IAM policies** es el modo 
 
 **Use existing IAM policies** omite las tres políticas. El stack no las busca, importa, actualiza ni elimina. Elige este modo para un stack nuevo cuando el equipo IAM ya cubra estas operaciones con los recursos concretos de la instalación:
 
-- OCI Events y el principal de recurso de Autonomous Database pueden invocar `extract`.
+- OCI Events y el principal de recurso de Oracle Autonomous AI Database pueden invocar `extract`.
 - La Function puede consultarse e invocarse a sí misma, leer los ZIP del bucket bajo el prefijo elegido y leer el secreto de ejecución de Vault.
-- El principal de recurso de Autonomous Database necesita `OBJECT_CREATE` para las cargas desde APEX y `OBJECT_READ` para abrir y descargar los PDF y ZIP originales. Limita ambos permisos al bucket y prefijo de origen de la instalación. El principal de la Function requiere además `OBJECT_CREATE` limitado a los objetos bajo `extracted/` para conservar los miembros de los ZIP.
+- El principal de recurso de Oracle Autonomous AI Database necesita `OBJECT_CREATE` para las cargas desde APEX y `OBJECT_READ` para abrir y descargar los PDF y ZIP originales. Limita ambos permisos al bucket y prefijo de origen de la instalación. El principal de la Function requiere además `OBJECT_CREATE` limitado a los objetos bajo `extracted/` para conservar los miembros de los ZIP.
 
 Las políticas pueden estar adjuntas a un compartimento superior. Las sentencias que nombran un OCID concreto de otro despliegue no cubren una Function o un secreto nuevos. **Validate** avisa sobre este requisito. El instalador comprueba después que la identidad de despliegue pueda invocar la Function y que la Function lea el secreto y consulte la base antes de habilitar Events. Prueba una carga desde APEX y una carga ZIP para confirmar el acceso restante de extremo a extremo. Este modo evita exigir permisos para gestionar estas políticas. La identidad de despliegue sigue necesitando permisos sobre los demás recursos del stack. Si gestionas Terraform directamente, conserva el modo de IAM con el que creaste cada estado. Cambiar de **Create IAM policies** a **Use existing IAM policies** en un estado previo planearía eliminar las políticas que ya administra Terraform.
 
@@ -89,13 +89,20 @@ Para procesar un ZIP, súbelo a Object Storage bajo el prefijo asignado a su pla
 
 ### Respaldo visual opcional
 
-En **Settings → Vision fallback**, un administrador puede elegir un modelo de visión bajo demanda del catálogo regional. La opción empieza desactivada. Para cambiarla, usa **Enable vision fallback**, pulsa **Save** y confirma. Si se activa, la Function intenta recuperar campos obligatorios ausentes o inválidos a partir de un máximo de tres imágenes de página. Conserva los valores ya encontrados y marca los candidatos recuperados como **Generative AI** y **Needs review**. Si el servicio no está disponible, conserva los resultados de la primera extracción.
+En **Settings → Extraction**, un administrador puede elegir un modelo de visión bajo demanda del catálogo regional. La opción empieza desactivada. Para cambiarla, usa **Enable vision fallback**, pulsa **Save** y confirma. Si se activa, la Function intenta recuperar campos obligatorios ausentes o inválidos a partir de un máximo de tres imágenes de página. Conserva los valores ya encontrados y marca los candidatos recuperados como **Generative AI** y **Needs review**. Si el servicio no está disponible, conserva los resultados de la primera extracción.
 
 Settings usa el compartimento de Deploy Studio y la región del despliegue. El paso de instalación actualiza el catálogo cuando se ejecuta con una identidad autorizada. **Gemini 2.5 Flash** requiere que el administrador confirme el envío de imágenes a Google a través de OCI Generative AI. Al guardar la activación, la Function verifica su acceso con una solicitud fija de texto. Los demás modelos externos se pueden guardar como preferencia con la extracción visual desactivada. Para habilitar un modelo alojado en OCI, la base valida su disponibilidad con `GENERATIVE_AI_MODEL_INSPECT`. La Function necesita `GENERATIVE_AI_CHAT` en el mismo compartimento y acceso al endpoint regional de inferencia. La política puede limitar la inferencia con `target.model.id`. [Permisos del catálogo](https://docs.oracle.com/en-us/iaas/Content/generative-ai/models-api-permissions.htm) · [Permisos de inferencia](https://docs.oracle.com/en-us/iaas/Content/generative-ai/model-permissions.htm)
 
 Cada carga desde APEX guarda el archivo intacto en `source/<plantilla>/<nombre>/<id>/original/<archivo>`. La Function conserva los PDF de un ZIP en `extracted/`. Si el ZIP se carga directamente en el bucket, la copia de sus PDF queda en una carpeta junto al ZIP, dentro del prefijo de la plantilla. El registro de lotes nuevos exige un prefijo registrado. Los archivos de la raíz y de carpetas sin plantilla se ignoran.
 
 La fuente editable está en `apex/app`. La release lleva un export SQL generado con SQLcl contra APEX 26.1. Validar con `apex validate -input apex/app`; importar en un workspace de construcción, exportar la aplicación 100 y probar la reinstalación del export sobre datos existentes. El instalador necesita una versión de APEX compatible con ese export. [Fuentes y licencia de la plantilla APEX](apex/NOTICE.md)
+
+### Consultar con Select AI
+
+En Deploy Studio, selecciona **Prepare Grok 4.7 profile** al crear o reutilizar Oracle Autonomous AI Database en Ashburn, Chicago o Phoenix. En APEX, un administrador activa **Settings → AI Assistant** y confirma el envío de preguntas a OCI Generative AI y xAI. Puede configurar el máximo entre 1 y 1.000 caracteres. El valor inicial es 500.
+
+Abre **AI Assistant** para consultar ejecuciones, plantillas o importes extraídos de lotes por campo y moneda. Puedes guardar las visualizaciones en **Dashboards**. [Tutorial](docs/tutorial.md#guardar-una-visualización-en-dashboards) · [Flujo de Select AI](docs/arquitectura/README.md#oci-generative-ai)
+
 
 ## Operación y diagnóstico
 

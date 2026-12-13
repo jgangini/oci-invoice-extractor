@@ -28,3 +28,14 @@ En una ejecución **Direct**, abre la acción de revisión de un campo **Needs r
 Un administrador puede usar la papelera y confirmar con **Delete**. La ejecución se oculta del historial y quedan registrados el usuario y la hora. Se conservan el original, los datos extraídos y sus revisiones.
 
 En **Description**, indica qué representa cada campo y cómo distinguirlo de otros parecidos. Cuando se habilita la extracción visual y falta un campo obligatorio, la Function incluye esa pista junto a las etiquetas de búsqueda. Los candidatos que devuelve el modelo quedan para revisión con su evidencia.
+
+## Guardar una visualización en Dashboards
+
+1. Con el asistente habilitado, abre **AI Assistant** y pregunta, por ejemplo, «¿Cuántas ejecuciones hay por estado?». Puedes abrir **Conversations** para continuar un chat. Al recargar, se recuperan la vista y el borrador de la pregunta.
+2. Elige una visualización disponible para la respuesta. **SQL** abre la consulta parametrizada. Usa **Add visualization** para añadir la tarjeta a un dashboard existente o crear uno nuevo.
+3. Abre **Dashboards** y pulsa **Save**. Haz clic en el título de una tarjeta para renombrarla o usa su menú para cambiar el tamaño, ver el SQL o quitarla. Arrastra su control de movimiento o usa las flechas del teclado. Pulsa **Save** para aplicar los cambios.
+4. Pulsa **Refresh** para recalcular las tarjetas. El cuadro muestra la visualización, el estado y el tiempo transcurrido. Una actualización fallida conserva su último resultado. Haz clic en el nombre de un tablero para renombrarlo o para abrir la confirmación de borrado.
+
+Cada tablero es privado. Oracle conserva los filtros validados, la distribución y el último resultado de cada visualización. Al actualizar, vuelve a aplicar los filtros sobre las vistas que permite el rol vigente. Los importes se agrupan por moneda. La consulta de importes usa campos de lotes extraídos por texto u OCR que siguen sin revisión.
+
+El flujo de consultas y visualizaciones se adaptó de [Select AI Analyzer, revisión 4f0238c](https://github.com/jgangini/select-ai-analyzer/blob/4f0238c48f1d8db2b3c3cf20f5b4dbc01c8d4828/docs/tutorial.md).

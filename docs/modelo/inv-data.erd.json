@@ -3,7 +3,7 @@
   "diagram_type": "erd",
   "meta": {
     "title": "Modelo de datos de extracción de facturas",
-    "subtitle": "INV_DATA · Plantillas, ingesta, extracción y revisión",
+    "subtitle": "INV_DATA · Extracción, revisión, consultas y dashboards",
     "locale": "es",
     "output": "docs/modelo/inv-data.html",
     "quality_profile": "standard",
@@ -16,9 +16,11 @@
           "inv_settings",
           "inv_extraction_setting",
           "inv_route",
-          "inv_target"
+          "inv_target",
+          "inv_query_setting",
+          "inv_query_memory"
         ],
-        "note": "Los prefijos de Object Storage determinan la versión de plantilla y el destino. La configuración de visión se selecciona por instalación."
+        "note": "Los prefijos fijan la versión de plantilla. La instalación conserva preferencias de extracción y consultas."
       },
       {
         "id": "lote",
@@ -53,11 +55,22 @@
           "inv_template"
         ],
         "note": "El original se identifica en Object Storage. La base guarda resultados, evidencia de página y decisiones de revisión."
+      },
+      {
+        "id": "dashboards",
+        "label": "Dashboards privados",
+        "focus": [
+          "inv_operator",
+          "inv_dashboard",
+          "inv_dashboard_tile",
+          "inv_dashboard_tile_snapshot"
+        ],
+        "note": "Cada tablero tiene un propietario. La tarjeta guarda su distribución y muestra el último resultado permitido por el rol vigente."
       }
     ],
     "repository": {
       "url": "https://github.com/jgangini/oci-invoice-extractor.git",
-      "revision": "7e5070ff148d25b0daf68b2023d52b4e3dda84da"
+      "revision": "7f50550f7457b2a24ddd9e37434c286d322fa1e0"
     }
   },
   "layout": {
@@ -82,13 +95,17 @@
         {
           "name": "permission",
           "type": "VARCHAR2(10)"
+        },
+        {
+          "name": "active",
+          "type": "CHAR(1)"
         }
       ],
       "sources": [
         {
           "path": "database/schema.sql",
           "line": 1,
-          "end_line": 4
+          "end_line": 5
         }
       ]
     },
@@ -133,8 +150,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 6,
-          "end_line": 11
+          "line": 118,
+          "end_line": 123
         }
       ]
     },
@@ -158,8 +175,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 34,
-          "end_line": 36
+          "line": 146,
+          "end_line": 148
         }
       ]
     },
@@ -191,8 +208,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 38,
-          "end_line": 41
+          "line": 150,
+          "end_line": 153
         }
       ]
     },
@@ -230,12 +247,12 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 20,
-          "end_line": 25
+          "line": 132,
+          "end_line": 137
         },
         {
           "path": "database/api.sql",
-          "line": 313,
+          "line": 314,
           "end_line": 337
         }
       ]
@@ -277,8 +294,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 27,
-          "end_line": 32
+          "line": 139,
+          "end_line": 144
         }
       ]
     },
@@ -361,13 +378,13 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 43,
-          "end_line": 52
+          "line": 155,
+          "end_line": 164
         },
         {
           "path": "database/schema.sql",
-          "line": 54,
-          "end_line": 55
+          "line": 166,
+          "end_line": 167
         },
         {
           "path": "database/api.sql",
@@ -418,8 +435,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 57,
-          "end_line": 61
+          "line": 169,
+          "end_line": 173
         }
       ]
     },
@@ -477,8 +494,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 63,
-          "end_line": 69
+          "line": 175,
+          "end_line": 181
         }
       ]
     },
@@ -554,8 +571,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 71,
-          "end_line": 78
+          "line": 183,
+          "end_line": 190
         }
       ]
     },
@@ -597,12 +614,12 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 94,
-          "end_line": 98
+          "line": 206,
+          "end_line": 210
         },
         {
           "path": "database/api.sql",
-          "line": 554,
+          "line": 555,
           "end_line": 571
         }
       ]
@@ -641,8 +658,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 117,
-          "end_line": 121
+          "line": 229,
+          "end_line": 233
         }
       ]
     },
@@ -730,13 +747,13 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 123,
-          "end_line": 132
+          "line": 235,
+          "end_line": 244
         },
         {
           "path": "database/schema.sql",
-          "line": 141,
-          "end_line": 141
+          "line": 253,
+          "end_line": 253
         },
         {
           "path": "database/uploads.sql",
@@ -798,8 +815,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 167,
-          "end_line": 175
+          "line": 279,
+          "end_line": 287
         }
       ]
     },
@@ -823,8 +840,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 13,
-          "end_line": 18
+          "line": 125,
+          "end_line": 130
         }
       ]
     },
@@ -873,13 +890,244 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 145,
-          "end_line": 152
+          "line": 257,
+          "end_line": 264
         },
         {
           "path": "database/api.sql",
-          "line": 350,
+          "line": 351,
           "end_line": 380
+        }
+      ]
+    },
+    {
+      "id": "inv_query_setting",
+      "label": "INV_QUERY_SETTING",
+      "tag": "Configuración",
+      "row": 3,
+      "col": 4,
+      "attributes": [
+        {
+          "name": "id",
+          "type": "NUMBER",
+          "key": "pk"
+        },
+        {
+          "name": "enabled",
+          "type": "CHAR(1)"
+        },
+        {
+          "name": "instructions",
+          "type": "VARCHAR2(2000 CHAR)"
+        },
+        {
+          "name": "max_question_chars",
+          "type": "NUMBER"
+        },
+        {
+          "name": "updated_at",
+          "type": "TIMESTAMP WITH TIME ZONE"
+        }
+      ],
+      "sources": [
+        {
+          "path": "database/schema.sql",
+          "line": 17,
+          "end_line": 24
+        }
+      ]
+    },
+    {
+      "id": "inv_query_memory",
+      "label": "INV_QUERY_MEMORY",
+      "tag": "Consultas",
+      "row": 4,
+      "col": 4,
+      "attributes": [
+        {
+          "name": "username",
+          "type": "VARCHAR2(255)",
+          "key": [
+            "pk",
+            "fk"
+          ],
+          "references": "inv_operator.username"
+        },
+        {
+          "name": "app_session",
+          "type": "VARCHAR2(40)",
+          "key": "pk"
+        },
+        {
+          "name": "permission",
+          "type": "VARCHAR2(10)"
+        },
+        {
+          "name": "filters",
+          "type": "VARCHAR2(500 CHAR)"
+        },
+        {
+          "name": "updated_at",
+          "type": "TIMESTAMP WITH TIME ZONE"
+        },
+        {
+          "name": "revision",
+          "type": "NUMBER"
+        }
+      ],
+      "sources": [
+        {
+          "path": "database/schema.sql",
+          "line": 37,
+          "end_line": 45
+        }
+      ]
+    },
+    {
+      "id": "inv_dashboard",
+      "label": "INV_DASHBOARD",
+      "tag": "Dashboards",
+      "row": 4,
+      "col": 2,
+      "attributes": [
+        {
+          "name": "dashboard_id",
+          "type": "NUMBER",
+          "key": "pk"
+        },
+        {
+          "name": "owner_username",
+          "type": "VARCHAR2(255)",
+          "key": "fk",
+          "references": "inv_operator.username"
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR2(100 CHAR)"
+        },
+        {
+          "name": "created_at",
+          "type": "TIMESTAMP WITH TIME ZONE"
+        },
+        {
+          "name": "updated_at",
+          "type": "TIMESTAMP WITH TIME ZONE"
+        }
+      ],
+      "sources": [
+        {
+          "path": "database/schema.sql",
+          "line": 49,
+          "end_line": 55
+        }
+      ]
+    },
+    {
+      "id": "inv_dashboard_tile",
+      "label": "INV_DASHBOARD_TILE",
+      "tag": "Dashboards",
+      "row": 4,
+      "col": 1,
+      "attributes": [
+        {
+          "name": "tile_id",
+          "type": "NUMBER",
+          "key": "pk"
+        },
+        {
+          "name": "dashboard_id",
+          "type": "NUMBER",
+          "key": "fk",
+          "references": "inv_dashboard.dashboard_id"
+        },
+        {
+          "name": "title",
+          "type": "VARCHAR2(100 CHAR)"
+        },
+        {
+          "name": "presentation",
+          "type": "VARCHAR2(5)"
+        },
+        {
+          "name": "captured_permission",
+          "type": "VARCHAR2(10)"
+        },
+        {
+          "name": "filters",
+          "type": "VARCHAR2(500 CHAR)"
+        },
+        {
+          "name": "display_order",
+          "type": "NUMBER"
+        },
+        {
+          "name": "column_span",
+          "type": "NUMBER"
+        },
+        {
+          "name": "row_span",
+          "type": "NUMBER"
+        },
+        {
+          "name": "grid_column",
+          "type": "NUMBER"
+        },
+        {
+          "name": "grid_row",
+          "type": "NUMBER"
+        },
+        {
+          "name": "created_at",
+          "type": "TIMESTAMP WITH TIME ZONE"
+        }
+      ],
+      "sources": [
+        {
+          "path": "database/schema.sql",
+          "line": 59,
+          "end_line": 77
+        }
+      ]
+    },
+    {
+      "id": "inv_dashboard_tile_snapshot",
+      "label": "INV_DASHBOARD_TILE_SNAPSHOT",
+      "tag": "Dashboards",
+      "row": 4,
+      "col": 0,
+      "width": 320,
+      "attributes": [
+        {
+          "name": "tile_id",
+          "type": "NUMBER",
+          "key": [
+            "pk",
+            "fk"
+          ],
+          "references": "inv_dashboard_tile.tile_id"
+        },
+        {
+          "name": "permission",
+          "type": "VARCHAR2(10)"
+        },
+        {
+          "name": "result_rows",
+          "type": "CLOB"
+        },
+        {
+          "name": "query_sql",
+          "type": "VARCHAR2(2000 CHAR)"
+        },
+        {
+          "name": "refreshed_at",
+          "type": "TIMESTAMP WITH TIME ZONE"
+        }
+      ],
+      "sources": [
+        {
+          "path": "database/schema.sql",
+          "line": 110,
+          "end_line": 116
         }
       ]
     }
@@ -1007,6 +1255,42 @@
       "from": "inv_direct_review",
       "to": "inv_pdf_test",
       "fromCardinality": "many",
+      "fromOptional": true,
+      "toCardinality": "one",
+      "identifying": true
+    },
+    {
+      "id": "query_memory_operator",
+      "from": "inv_query_memory",
+      "to": "inv_operator",
+      "fromCardinality": "many",
+      "fromOptional": true,
+      "toCardinality": "one",
+      "identifying": true
+    },
+    {
+      "id": "dashboard_owner",
+      "from": "inv_dashboard",
+      "to": "inv_operator",
+      "fromCardinality": "many",
+      "fromOptional": true,
+      "toCardinality": "one",
+      "identifying": false
+    },
+    {
+      "id": "dashboard_tile_dashboard",
+      "from": "inv_dashboard_tile",
+      "to": "inv_dashboard",
+      "fromCardinality": "many",
+      "fromOptional": true,
+      "toCardinality": "one",
+      "identifying": false
+    },
+    {
+      "id": "dashboard_snapshot_tile",
+      "from": "inv_dashboard_tile_snapshot",
+      "to": "inv_dashboard_tile",
+      "fromCardinality": "one",
       "fromOptional": true,
       "toCardinality": "one",
       "identifying": true

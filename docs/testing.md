@@ -13,6 +13,21 @@ terraform -chdir=terraform test
 
 Python cubre la extracción, la previsualización, los controles de APEX y los hooks de instalación. Las pruebas de Terraform usan un proveedor simulado y comprueban los modos de creación y reutilización sin aprovisionar recursos OCI. La prueba `reuse_functions_application` comprueba que la Function pertenece al estado del despliegue y apunta a la aplicación compartida, que queda fuera del estado junto con sus logs. Terraform ejecuta el Destroy sobre ese estado simulado al terminar el archivo de pruebas.
 
+## Pruebas de Select AI
+
+Chromium ejercita el asistente, el borrador tras recargar, las conversaciones, la configuración del límite y el guardado y actualización de tarjetas. Las pruebas del export comparan las regiones y los procesos APEX con el código editable. Terraform verifica que la política de inferencia se crea al preparar el perfil con IAM administrado y limita el acceso a la base y al modelo declarados.
+
+El siguiente comando usa un contenedor Oracle Free desechable. Usa datos sintéticos y un doble de Select AI para probar filtros, importes por moneda, aislamiento por rol y sesión, y guardado y actualización de dashboards.
+
+```powershell
+docker run -d --rm --name invoice-select-ai-oracle -e ORACLE_RANDOM_PASSWORD=yes gvenzl/oracle-free:23-full-faststart
+uv run --locked python scripts/prove_select_ai.py
+uv run --locked python scripts/prove_select_ai.py --baseline-schema ruta/al/schema-anterior.sql
+docker stop invoice-select-ai-oracle
+```
+
+Con el DDL anterior, la prueba comprueba que la actualización conserva los datos y se puede repetir. Para validar el flujo con Grok en OCI, usa un despliegue de prueba y compara consultas sintéticas con resultados Oracle de referencia. [Prueba SQL](../tests/sql/query_agent.sql)
+
 En un despliegue APEX de prueba con el workspace `INVOICES` y el operador `INVOICE_ADMIN`, ejecuta `tests/sql/direct_review.sql` en el esquema `INV_DATA` con una conexión que pueda crear sesiones APEX del workspace. La prueba revierte los registros sintéticos y comprueba aprobación, corrección, conservación del original, estado pendiente y aislamiento por operador. En la misma conexión, `tests/sql/template_delete.sql` comprueba el borrado de una plantilla sin uso, la baja de su prefijo y la conservación de las versiones usadas por el historial. También revierte sus datos sintéticos.
 
 La prueba `runtime_policies_scope_actions_to_each_principal` comprueba las cinco sentencias IAM del modo predeterminado, el alcance de lectura y escritura de APEX y el compartimento de la política de objetos cuando se reutiliza un bucket externo al compartimento del despliegue. `reuse_iam_policies_without_managing_them` comprueba que el modo de reutilización planifica la regla de Events deshabilitada y mantiene las políticas fuera del stack. En OCI, verifica que **Download** devuelva el ZIP de la versión procesada desde el historial y que rechace un objeto cuyo ETag ya no coincide.
