@@ -47,10 +47,9 @@
           "apex",
           "atp",
           "functions",
-          "genai",
-          "xai"
+          "genai"
         ],
-        "note": "Functions solicita sugerencias de visión. La base interpreta preguntas con Select AI y Grok, valida filtros y ejecuta consultas."
+        "note": "Functions solicita sugerencias de visión. La base usa Select AI para interpretar preguntas, validar filtros y ejecutar consultas."
       },
       {
         "id": "operations",
@@ -379,27 +378,6 @@
           "end_line": 120
         }
       ]
-    },
-    {
-      "id": "xai",
-      "type": "external",
-      "label": "xAI Grok 4.7",
-      "sublabel": "Proveedor del modelo Grok",
-      "pos": [
-        35,
-        72
-      ],
-      "size": [
-        168,
-        76
-      ],
-      "sources": [
-        {
-          "path": "deploy/hooks/post_apply.py",
-          "line": 163,
-          "end_line": 192
-        }
-      ]
     }
   ],
   "boundaries": [
@@ -417,7 +395,7 @@
         "logging",
         "genai"
       ],
-      "pad": 22
+      "pad": 50
     },
     {
       "kind": "security-group",
@@ -518,32 +496,26 @@
       "via": [
         [
           1078,
-          56
+          47
         ],
         [
           644,
-          56
+          47
         ]
       ],
       "labelAt": [
         830,
-        57
+        48
       ]
     },
     {
       "from": "atp",
       "to": "genai",
-      "label": "Select AI · Grok 4.7",
+      "label": "Select AI",
       "variant": "dashed",
       "fromSide": "top",
       "toSide": "bottom",
       "route": "straight"
-    },
-    {
-      "from": "genai",
-      "to": "xai",
-      "label": "Inferencia Grok",
-      "variant": "dashed"
     }
   ],
   "cards": [
@@ -584,7 +556,7 @@
       "dot": "violet",
       "title": "Agente de consultas",
       "items": [
-        "Select AI usa DBMS_CLOUD_AI.GENERATE con el perfil de Grok 4.7. La pregunta, las instrucciones y los últimos filtros validados se envían a OCI Generative AI.",
+        "Select AI usa DBMS_CLOUD_AI.GENERATE con el modelo del perfil de consultas. La pregunta, las instrucciones y los últimos filtros validados se envían a OCI Generative AI.",
         "El modelo devuelve filtros. Oracle los valida, ejecuta consultas predefinidas sobre vistas de negocio y devuelve los resultados a APEX. El perfil y la activación son opcionales."
       ]
     }
