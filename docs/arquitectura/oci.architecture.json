@@ -9,7 +9,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/jgangini/oci-invoice-extractor.git",
-      "revision": "d4aa00363cd6e8f052f7fc8c8875f887f6616f98"
+      "revision": "7e5070ff148d25b0daf68b2023d52b4e3dda84da"
     },
     "views": [
       {"id": "zip", "label": "Lotes ZIP", "focus": ["reviewer", "apex", "atp", "external-system", "bucket", "events", "functions"], "note": "APEX escribe el ZIP en el bucket. También se admiten cargas directas al prefijo configurado."},
@@ -24,11 +24,11 @@
     {"id": "apex", "type": "frontend", "icon": "none", "brand": "oci-apex", "label": "Oracle APEX", "sublabel": "Aplicación 100 · INVOICES", "pos": [246, 215], "size": [170, 76], "sources": [{"path": "deploy/hooks/post_apply.py", "line": 189, "end_line": 203}, {"path": "apex/app/pages/p00006-probar-pdf.apx", "line": 321, "end_line": 329}, {"path": "apex/app/pages/p00007-cargar-zip.apx", "line": 109, "end_line": 118}]},
     {"id": "atp", "type": "database", "icon": "none", "brand": "oci-autonomous-transaction-processing-atp", "label": "Autonomous Database", "sublabel": "ATP · INV_DATA", "pos": [530, 215], "size": [187, 76], "sources": [{"path": "terraform/database.tf", "line": 30, "end_line": 59}, {"path": "database/uploads.sql", "line": 125, "end_line": 154}, {"path": "database/api.sql", "line": 350, "end_line": 383}]},
     {"id": "bucket", "type": "cloud", "icon": "none", "brand": "oci-object-storage", "label": "Object Storage", "sublabel": "Bucket privado · ZIP y PDF", "pos": [572, 417], "size": [192, 76], "sources": [{"path": "terraform/bucket.tf", "line": 12, "end_line": 45}, {"path": "database/uploads.sql", "line": 125, "end_line": 154}]},
-    {"id": "events", "type": "messagebus", "icon": "none", "brand": "oci-observability-and-management-nbsp-events", "label": "OCI Events", "sublabel": "Creación de ZIP o PDF", "pos": [916, 417], "size": [176, 76], "sources": [{"path": "terraform/ingestion.tf", "line": 136, "end_line": 158}]},
+    {"id": "events", "type": "messagebus", "icon": "none", "brand": "oci-observability-and-management-nbsp-events", "label": "OCI Events", "sublabel": "ZIP y PDF del prefijo", "pos": [916, 417], "size": [176, 76], "sources": [{"path": "terraform/ingestion.tf", "line": 136, "end_line": 158}]},
     {"id": "functions", "type": "backend", "icon": "none", "brand": "oci-functions", "label": "OCI Functions", "sublabel": "extract · texto PDF / RapidOCR", "pos": [901, 215], "size": [206, 76], "sources": [{"path": "terraform/ingestion.tf", "line": 47, "end_line": 76}, {"path": "extractor/service.py", "line": 227, "end_line": 251}, {"path": "extractor/worker.py", "line": 66, "end_line": 81}]},
     {"id": "registry", "type": "cloud", "icon": "none", "brand": "oci-container-registry", "label": "Container Registry", "sublabel": "Imagen privada fijada por digest", "pos": [654, 45], "size": [204, 76], "sources": [{"path": "terraform/ingestion.tf", "line": 47, "end_line": 76}, {"path": "deploy/hooks/prepare_image.py", "line": 171, "end_line": 189}]},
     {"id": "vault", "type": "security", "icon": "none", "brand": "oci-vault", "label": "OCI Vault", "sublabel": "Secreto de conexión INV_FN", "pos": [923, 45], "size": [162, 76], "sources": [{"path": "terraform/ingestion.tf", "line": 128, "end_line": 134}, {"path": "extractor/service.py", "line": 227, "end_line": 251}]},
-    {"id": "logging", "type": "cloud", "icon": "none", "brand": "oci-logging", "label": "OCI Logging", "sublabel": "Invocaciones · 30 días", "pos": [1203, 215], "size": [158, 76], "sources": [{"path": "terraform/ingestion.tf", "line": 173, "end_line": 188}, {"path": "func.py", "line": 9, "end_line": 22}]},
+    {"id": "logging", "type": "cloud", "icon": "none", "brand": "oci-logging", "label": "OCI Logging", "sublabel": "30 días · app nueva", "pos": [1203, 215], "size": [158, 76], "sources": [{"path": "terraform/ingestion.tf", "line": 173, "end_line": 188}, {"path": "func.py", "line": 9, "end_line": 22}]},
     {"id": "genai", "type": "cloud", "icon": "cloud", "label": "OCI Generative AI", "sublabel": "Modelo de visión · bajo demanda", "pos": [1210, 417], "size": [192, 76], "sources": [{"path": "extractor/vision.py", "line": 149, "end_line": 183}, {"path": "database/api.sql", "line": 498, "end_line": 531}]}
   ],
   "boundaries": [
@@ -53,6 +53,6 @@
     {"dot": "cyan", "title": "Lotes ZIP", "items": ["Events filtra el bucket, prefijo y extensión. La Function registra la generación y se invoca de forma asíncrona para procesarla.", "La lectura del ZIP verifica su revisión. El lote usa el catálogo vigente al ingresar."]},
     {"dot": "emerald", "title": "Procesamiento directo", "items": ["Autonomous registra el PDF y sube su original a Object Storage. Events activa la Function y APEX consulta el avance y la evidencia.", "RapidOCR se ejecuta dentro de la imagen cuando el texto nativo es insuficiente."]},
     {"dot": "violet", "title": "Respaldo visual", "items": ["La Function puede enviar hasta tres páginas renderizadas con las definiciones de los campos obligatorios pendientes a OCI Generative AI. El ajuste viene desactivado y requiere acceso IAM al servicio.", "Las sugerencias validadas quedan pendientes de revisión en APEX."]},
-    {"dot": "amber", "title": "Red y despliegue", "items": ["La subred privada de Functions usa un Service Gateway hacia Oracle Services Network. El acceso HTTPS de APEX está sujeto a la ACL del piloto.", "Deploy Studio aprovisiona mediante OCI Resource Manager. El instalador habilita Events después de verificar el entorno."]}
+    {"dot": "amber", "title": "Red y despliegue", "items": ["La subred privada de Functions usa un Service Gateway hacia Oracle Services Network. El acceso HTTPS de APEX está sujeto a la ACL del piloto.", "Deploy Studio aprovisiona mediante OCI Resource Manager. El instalador habilita Events después de verificar el entorno. Terraform crea el log de invocaciones cuando crea la aplicación de Functions."]}
   ]
 }

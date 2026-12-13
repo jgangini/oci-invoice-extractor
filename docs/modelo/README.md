@@ -4,7 +4,9 @@
 
 Descarga el HTML para abrir el diagrama interactivo en un navegador. Incluye las 16 tablas, sus columnas, las claves foráneas y los enlaces al DDL de la revisión documentada.
 
-![Modelo de datos de Invoice Extractor en tema oscuro](../assets/oci-invoice-extractor-data-model.png)
+![Relaciones entre las 16 tablas de configuración, ingesta, extracción y revisión](../assets/oci-invoice-extractor-data-model.png)
+
+`PK` indica clave primaria, `FK` clave foránea y `UK` clave única.
 
 | Área | Tablas | Qué conservan |
 | --- | --- | --- |
@@ -17,8 +19,8 @@ Descarga el HTML para abrir el diagrama interactivo en un navegador. Incluye las
 ## Identidad e integridad
 
 - Un lote se identifica por `object_key` y la versión de Object Storage, o por el ETag cuando el evento carece de versión. Dentro de un lote, `member_name` identifica el PDF. Cada documento admite una ejecución por generación y cada ejecución admite un resultado por campo.
-- El lote y el PDF directo conservan la versión de plantilla utilizada al ingresar. Las claves foráneas compuestas mantienen esa versión a lo largo de la cadena de lotes. Si una plantilla se retira de la lista, sus campos y definición se conservan mientras existan ejecuciones o rutas que los referencien.
-- La vista `INV_V_RESULTS` reúne la última extracción y la última revisión por documento y campo, y señala discrepancias. En procesamiento directo, la API valida el campo contra la plantilla y el resultado JSON antes de registrar la decisión.
+- El lote y el PDF directo conservan la versión de plantilla utilizada al ingresar. Las claves foráneas compuestas mantienen esa versión a lo largo de la cadena de lotes. `INV_RESULT` relaciona `(run_id, version_id)` con la ejecución y `(version_id, field_key)` con el campo de plantilla. Si una plantilla se retira de la lista, sus campos y definición se conservan mientras existan ejecuciones o rutas que los referencien.
+- La vista `INV_V_RESULTS` reúne la última extracción y la última revisión por documento y campo, y señala discrepancias. En procesamiento directo, la API valida el campo contra la plantilla y el resultado JSON antes de guardar una decisión por `(test_id, field_key)`. Una corrección requiere un motivo.
 - Ocultar una ejecución en **Monitoring** conserva los registros y su evidencia. Un borrado físico de un registro de `INV_PDF_TEST` en Oracle elimina en cascada sus páginas y decisiones de revisión.
 
 [Paquetes y vista de resultados](../../database/api.sql) · [Carga y recuperación de originales](../../database/uploads.sql)

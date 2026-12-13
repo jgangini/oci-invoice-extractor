@@ -57,7 +57,7 @@
     ],
     "repository": {
       "url": "https://github.com/jgangini/oci-invoice-extractor.git",
-      "revision": "d4aa00363cd6e8f052f7fc8c8875f887f6616f98"
+      "revision": "7e5070ff148d25b0daf68b2023d52b4e3dda84da"
     }
   },
   "layout": {
@@ -1026,7 +1026,7 @@
       "title": "Versiones de plantilla",
       "items": [
         "Las rutas activas vinculan prefijos y plantillas. El lote y la extracción directa fijan la versión que utilizaron.",
-        "Las claves foráneas compuestas propagan la versión del lote al documento, de este a la ejecución y de la ejecución al resultado. El resultado también apunta al campo de esa versión."
+        "Las claves foráneas compuestas propagan la versión del lote al documento, de este a la ejecución y de la ejecución al resultado. INV_RESULT usa (run_id, version_id) para la ejecución y (version_id, field_key) para el campo."
       ]
     },
     {
@@ -1034,7 +1034,7 @@
       "title": "Revisión de resultados",
       "items": [
         "La vista INV_V_RESULTS muestra el resultado más reciente por documento y campo con la última aprobación y señala discrepancias.",
-        "La revisión directa guarda una decisión por PDF y campo. La API verifica el campo contra el resultado JSON y la definición versionada."
+        "La revisión directa guarda una decisión por (test_id, field_key). Una corrección exige motivo. La API verifica el campo contra el resultado JSON y la definición versionada."
       ]
     },
     {
