@@ -107,14 +107,15 @@ resource "oci_identity_policy" "query_agent" {
   provider       = oci.identity
   compartment_id = var.compartment_ocid
   name           = "${local.name}-query-agent"
-  description    = "Allow the deployment database to use Grok 4.7 for Select AI."
+  description    = "Allow the deployment database to use the supported models for Select AI."
   statements = [
+    for model in ["xai.grok-4.7", "xai.grok-4.3"] :
     join(" ", [
       "Allow any-user to use generative-ai-chat in compartment id ${var.compartment_ocid} where all {",
       "request.principal.type='autonomousdatabase', request.principal.id='${local.database_id}',",
-      "target.model.id='xai.grok-4.7'",
+      "target.model.id='${model}'",
       "}",
-    ]),
+    ])
   ]
 }
 

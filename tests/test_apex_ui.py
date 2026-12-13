@@ -350,19 +350,19 @@ class ApexControlsTest(unittest.TestCase):
         source = (APP / "pages/p00012-query-settings.apx").read_text(encoding="utf8")
         script = re.search(r"```javascript\n(.*?)\n\s*```", source, re.S)[1]
         setup = """
-        const model="xai.grok-4.7";
+        const model="xai.grok-4.7", alternate="xai.grok-4.3", models=[model,alternate];
         const stored="## Saved instructions\\n\\nAn instruction.";
         const markdown="## Rules\\n\\n- Use the **registered status**.";
         let saves=[], previews=[], successes=0;
         window.apex={server:{process:async (name,args)=>{
-          if(name==="READ_QUERY_SETTINGS") return {model,enabled:"N",instructions:stored.replaceAll("\\n","\\r\\n"),ready:1,maxQuestionChars:500};
+          if(name==="READ_QUERY_SETTINGS") return {model,models,enabled:"N",instructions:stored.replaceAll("\\n","\\r\\n"),ready:1,maxQuestionChars:500};
           if(name==="PREVIEW_QUERY_MARKDOWN") {
             previews.push(args.x01);
             if(args.x01===stored) return {html:"<h2>Saved instructions</h2>"+"<p>An instruction.</p>".repeat(60)};
             return {html:'<h2 id="unexpected">Rules</h2><ul><li>Use the <strong>registered status</strong>.</li></ul><p><a href="https://example.invalid">Link</a><img src="https://example.invalid/image.png"></p>'};
           }
           saves.push(args);
-          return {saved:true,settings:{model,enabled:"Y",instructions:markdown,ready:1,maxQuestionChars:Number(args.x04)}};
+          return {saved:true,settings:{model:args.x05,models,enabled:args.x01,instructions:args.x02,ready:1,maxQuestionChars:Number(args.x04)}};
         }},message:{showPageSuccess:()=>successes++}};
         """
         checks = """
@@ -376,9 +376,18 @@ class ApexControlsTest(unittest.TestCase):
             check(save.disabled && !enabled.disabled && !enabled.checked,"clean settings do not submit");
             const modelSelect=document.querySelector(".inv-inset-label > select#inv-query-model");
             const maximum=document.querySelector("#inv-query-maximum");
-            check(modelSelect && !modelSelect.disabled && modelSelect.options.length===1 &&
+            check(modelSelect && !modelSelect.disabled && modelSelect.options.length===2 && modelSelect.options[1].value===alternate &&
                   modelSelect.value===model && modelSelect.labels[0].querySelector("span").textContent==="Model",
-                  "the configured Query Agent model is selected in the shared dropdown");
+                  "the default model is selected and the alternate model is offered");
+            modelSelect.value=alternate;
+            modelSelect.dispatchEvent(new Event("change",{bubbles:true}));
+            check(!save.disabled,"changing just the model enables Save");
+            save.click();
+            dialog.querySelector("[data-cancel]").click();
+            check(!saves.length,"cancelling a model change leaves the saved settings intact");
+            modelSelect.value=model;
+            modelSelect.dispatchEvent(new Event("change",{bubbles:true}));
+            check(save.disabled,"selecting the saved model returns the form to a clean state");
             const enabledBox=enabled.getBoundingClientRect();
             const labelBox=enabled.labels[0].querySelector("span").getBoundingClientRect();
             check(enabled.labels[0].textContent.trim()==="Enable AI Assistant" && enabledBox.right<labelBox.left &&
@@ -404,7 +413,10 @@ class ApexControlsTest(unittest.TestCase):
             const previewBox=preview.getBoundingClientRect();
             check(Math.abs(maximum.labels[0].getBoundingClientRect().right-previewBox.right)<=1,
                   "the settings row spans the same width as the instructions editor");
-            const help=document.getElementById(instructions.getAttribute("aria-describedby"));
+            const [helpId,countId]=instructions.getAttribute("aria-describedby").split(" ");
+            const help=document.getElementById(helpId);
+            const count=document.getElementById(countId);
+            check(count.textContent===stored.length+" / 2000","saved Markdown is counted in the preview");
             check(help?.tagName==="P" && help.getBoundingClientRect().bottom<=enabledBox.top,
                   "the Markdown help is a paragraph above the enable control");
             check(Math.abs(previewBox.height-invoiceScrollSpace(panel, preview.parentElement))<=1,
@@ -427,13 +439,24 @@ class ApexControlsTest(unittest.TestCase):
             panel.style.inlineSize="320px";
             check(instructions.clientWidth<=panel.clientWidth,"the editor fits a narrow settings panel");
             panel.style.inlineSize="";
+            instructions.value="😀".repeat(2000);
+            instructions.dispatchEvent(new Event("input",{bubbles:true}));
+            check(!save.disabled && count.textContent==="2000 / 2000","supplementary characters count once");
+            instructions.value+="😀";
+            instructions.dispatchEvent(new Event("input",{bubbles:true}));
+            check(save.disabled && previewButton.disabled && count.textContent==="2001 / 2000",
+                  "oversized Unicode instructions cannot be saved or previewed");
             instructions.value="";
+            instructions.dispatchEvent(new Event("input",{bubbles:true}));
             previewButton.click();
+            check(count.textContent==="0 / 2000","clearing the draft refreshes the counter");
             check(!preview.hidden && preview.textContent==="No query instructions yet." && previews.length===1,
                   "empty instructions show an editable preview without requesting Markdown conversion");
             editButton.click();
             check(!instructions.hidden && document.activeElement===instructions,"the edit button focuses the source editor");
             enabled.click();
+            modelSelect.value=alternate;
+            modelSelect.dispatchEvent(new Event("change",{bubbles:true}));
             instructions.value=markdown;
             instructions.dispatchEvent(new Event("input",{bubbles:true}));
             const escapeEdit=new KeyboardEvent("keydown", {key:"Escape", bubbles:true, cancelable:true});
@@ -445,14 +468,16 @@ class ApexControlsTest(unittest.TestCase):
             check(instructions.hidden && document.activeElement===preview,"returning to preview focuses the scrollable region");
             editButton.click();
             save.click();
-            check(dialog.open && dialog.textContent.includes("xAI") && !saves.length,"enable discloses destination and waits for consent");
+            check(dialog.open && dialog.textContent.includes("xAI") && dialog.textContent.includes(alternate) && !saves.length,
+                  "confirmation names the selected model and discloses the destination");
             dialog.querySelector("[data-cancel]").click();
             save.click();
             dialog.querySelector("[data-confirm]").click();
             await new Promise(resolve=>setTimeout(resolve,0));
-            check(saves.length===1 && saves[0].x01==="Y" && saves[0].x02===markdown && saves[0].x03==="Y" && saves[0].x04==="750",
+            check(saves.length===1 && saves[0].x01==="Y" && saves[0].x02===markdown && saves[0].x03==="Y" && saves[0].x04==="750" && saves[0].x05===alternate,
                   "the original Markdown is submitted with explicit consent");
-            check(save.disabled && enabled.checked && maximum.valueAsNumber===750 && instructions.value===markdown && successes===1 &&
+            check(save.disabled && enabled.checked && modelSelect.value===alternate && maximum.valueAsNumber===750 &&
+                  instructions.value===markdown && successes===1 &&
                   instructions.hidden && !preview.hidden,"saved Markdown returns to preview");
             document.body.dataset.outcome="pass";
           } catch(e) { document.body.dataset.outcome=e.message; }

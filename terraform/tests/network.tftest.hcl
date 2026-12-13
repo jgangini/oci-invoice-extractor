@@ -279,12 +279,12 @@ run "query_agent_policy_is_opt_in_and_scoped_to_the_database_and_model" {
     }
   }
   assert {
-    condition = one(oci_identity_policy.query_agent[0].statements) == join(" ", [
+    condition = toset(oci_identity_policy.query_agent[0].statements) == toset([for model in ["xai.grok-4.7", "xai.grok-4.3"] : join(" ", [
       "Allow any-user to use generative-ai-chat in compartment id ocid1.compartment.oc1..deployment where all {",
       "request.principal.type='autonomousdatabase', request.principal.id='ocid1.autonomousdatabase.oc1.iad.querytest',",
-      "target.model.id='xai.grok-4.7'", "}",
-    ])
-    error_message = "Only the configured Autonomous Database may call the selected Grok model."
+      "target.model.id='${model}'", "}",
+    ])])
+    error_message = "Only the configured Autonomous Database may call the two supported Grok models."
   }
 }
 

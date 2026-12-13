@@ -18,6 +18,8 @@ create table if not exists inv_query_setting (
  id number primary key check(id=1),
  enabled char(1) default 'N' not null check(enabled in ('Y','N')),
  instructions varchar2(2000 char),
+ model_id varchar2(30) default 'xai.grok-4.7' not null constraint inv_query_setting_model_ck
+  check(model_id in ('xai.grok-4.7','xai.grok-4.3')),
  max_question_chars number default 500 not null constraint inv_query_setting_max_chars_ck
   check(max_question_chars=trunc(max_question_chars) and max_question_chars between 1 and 1000),
  updated_at timestamp with time zone default systimestamp not null
@@ -31,6 +33,17 @@ begin
   execute immediate 'alter table inv_query_setting add (
    max_question_chars number default 500 not null constraint inv_query_setting_max_chars_ck
     check(max_question_chars=trunc(max_question_chars) and max_question_chars between 1 and 1000))';
+ end if;
+end;
+/
+declare
+ n number;
+begin
+ select count(*) into n from user_tab_columns where table_name='INV_QUERY_SETTING' and column_name='MODEL_ID';
+ if n=0 then
+  execute immediate q'~alter table inv_query_setting add (
+   model_id varchar2(30) default 'xai.grok-4.7' not null constraint inv_query_setting_model_ck
+    check(model_id in ('xai.grok-4.7','xai.grok-4.3')))~';
  end if;
 end;
 /

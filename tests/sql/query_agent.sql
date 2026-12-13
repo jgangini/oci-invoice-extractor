@@ -4,8 +4,9 @@ create view user_cloud_ai_profiles as select 'INV_QUERY_AGENT' profile_name,'ENA
 create package dbms_cloud_ai as
  fixture_answer varchar2(1000);
  observed_prompt clob;
+ observed_attributes clob;
  reset_during_request boolean:=false;
- function generate(prompt clob,profile_name varchar2,action varchar2) return clob;
+ function generate(prompt clob,profile_name varchar2,action varchar2,attributes clob) return clob;
 end;
 /
 create package body dbms_cloud_ai as
@@ -15,12 +16,13 @@ create package body dbms_cloud_ai as
   inv_query.clear_memory;
   commit;
  end;
- function generate(prompt clob,profile_name varchar2,action varchar2) return clob is
+ function generate(prompt clob,profile_name varchar2,action varchar2,attributes clob) return clob is
  begin
   if profile_name<>'INV_QUERY_AGENT' or action<>'chat' then
    raise_application_error(-20101,'Unexpected provider contract');
   end if;
   observed_prompt:=prompt;
+  observed_attributes:=attributes;
   if reset_during_request then reset_session; end if;
   return to_clob(fixture_answer);
  end;
@@ -100,11 +102,19 @@ begin
  end;
  v_result:=inv_query.preferences();
  check_number(json_value(v_result,'$.maxQuestionChars' returning number),500,'An unconfigured assistant defaults to 500 characters');
+ check_text(json_value(v_result,'$.model'),'xai.grok-4.7','The default model changed');
+ check_text(json_value(v_result,'$.models[0]'),'xai.grok-4.7','The default model is missing from the selector');
+ check_text(json_value(v_result,'$.models[1]'),'xai.grok-4.3','The alternate model is missing from the selector');
  v_result:=inv_query.ask('Show executions');
  check_text(json_value(v_result,'$.status'),'unavailable','The inactive assistant ran a query');
  select count(*) into v_count from dual where json_exists(v_result,'$.sql');
  check_number(v_count,0,'The inactive assistant disclosed a query');
- inv_query.save('Y','Prefer operational counts','Y','40');
+ inv_query.save('Y','Prefer operational counts','Y','40','xai.grok-4.3');
+ begin
+  inv_query.save('Y','Do not save unknown models','Y','50','unsupported.model');
+  raise_application_error(-20101,'An unsupported model was accepted');
+ exception when others then if sqlcode<>-20048 then raise; end if;
+ end;
  inv_query.save('Y','Prefer operational counts','Y');
  for invalid in (select '0' limit_text from dual union all select '1001' from dual
                  union all select '2.5' from dual union all select 'letters' from dual) loop
@@ -115,12 +125,13 @@ begin
   end;
  end loop;
  v_result:=inv_query.preferences();
+ check_text(json_value(v_result,'$.model'),'xai.grok-4.3','Saving other preferences replaced the selected model');
  check_number(json_value(v_result,'$.maxQuestionChars' returning number),40,'Saving other preferences reset the question length');
  check_text(json_value(v_result,'$.instructions'),'Prefer operational counts','An invalid maximum changed other preferences');
  commit;
  sys.proof_session.use_session('LOCAL_B','42');
  begin
-  inv_query.save('N',null,'N','500');
+  inv_query.save('N',null,'N','500','xai.grok-4.7');
   raise_application_error(-20101,'Reviewer may not change configuration');
  exception when others then if sqlcode<>-20003 then raise; end if;
  end;
@@ -138,11 +149,31 @@ begin
  end if;
  v_result:=inv_query.ask(rpad('X',38,'X')||unistr('\D83D\DE00'));
  check_text(json_value(v_result,'$.status'),'ok','Question at the configured UTF-16 limit was rejected');
+ check_text(json_value(dbms_cloud_ai.observed_attributes,'$.model'),'xai.grok-4.3','Select AI did not get the saved model');
  sys.proof_session.use_session('LOCAL_A','41');
- inv_query.save('Y','Prefer operational counts','Y','500');
+ begin
+  inv_query.save('Y',rpad('X',2000,'X')||unistr('\D83D\DE00'),'Y','500');
+  raise_application_error(-20101,'Oversized instructions were accepted');
+ exception when others then if sqlcode<>-20048 then raise; end if;
+ end;
+ savepoint before_maximum_prompt;
+ inv_query.save('Y',rpad('X',1999,'X')||unistr('\D83D\DE00'),'Y','500');
+ v_result:=inv_query.preferences();
+ check_number(length(json_value(v_result,'$.instructions' returning varchar2(16000))),2000,
+              'Valid Unicode instructions were rejected or shortened');
+ inv_query.save('Y',rpad('"',2000,'"'),'Y','1000');
+ v_result:=inv_query.ask(rpad('"',1000,'"'));
+ check_text(json_value(v_result,'$.status'),'ok','The assembled maximum-size prompt failed');
+ if dbms_lob.getlength(dbms_cloud_ai.observed_prompt)<=4000
+    or dbms_lob.instr(dbms_cloud_ai.observed_prompt,'businessViews')=0 then
+  raise_application_error(-20101,'Expected the complete CLOB prompt with business metadata');
+ end if;
+ rollback to before_maximum_prompt;
+ inv_query.save('Y','Prefer operational counts','Y','500','xai.grok-4.7');
  sys.proof_session.use_session('LOCAL_B','42');
  v_result:=inv_query.ask('¿Cuántos PDF directos se completaron?');
  check_text(json_value(v_result,'$.status'),'ok','Expected an authorized result');
+ check_text(json_value(dbms_cloud_ai.observed_attributes,'$.model'),'xai.grok-4.7','Select AI did not switch back to the default model');
  check_number(json_value(v_result,'$.rows[0].value' returning number),1,'Another user direct PDF became visible');
  v_statement:=json_value(v_result,'$.sql');
  if v_statement is null or instr(v_statement,'from inv_ai_monitoring')=0 or instr(v_statement,':source')=0 or

@@ -42,7 +42,8 @@ comment on table inv_ai_amounts is 'One native or OCR extracted monetary field p
 create or replace package inv_query authid definer as
  function preferences return varchar2;
  function max_question_chars return number;
- procedure save(p_enabled varchar2,p_instructions varchar2,p_consent varchar2,p_max_question_chars varchar2 default null);
+ procedure save(p_enabled varchar2,p_instructions varchar2,p_consent varchar2,
+                p_max_question_chars varchar2 default null,p_model_id varchar2 default null);
  function ask(p_question varchar2,p_conversation varchar2 default null) return clob;
  function normalize_filters(p_filters varchar2) return varchar2;
  function run_filters(p_filters varchar2) return clob;
@@ -50,7 +51,8 @@ create or replace package inv_query authid definer as
 end;
 /
 create or replace package body inv_query as
- c_model constant varchar2(30):='xai.grok-4.7';
+ c_default_model constant inv_query_setting.model_id%type:='xai.grok-4.7';
+ c_alternate_model constant inv_query_setting.model_id%type:='xai.grok-4.3';
  c_profile constant varchar2(30):='INV_QUERY_AGENT';
  c_default_max_chars constant number:=500;
 
@@ -70,14 +72,17 @@ create or replace package body inv_query as
  begin
   inv_ui.require_permission('ADMIN');
   v_ready:=profile_ready();
-  select json_object('model' value c_model,'enabled' value nvl(s.enabled,'N'),
+  select json_object('model' value nvl(s.model_id,c_default_model),
+    'models' value json_array(c_default_model,c_alternate_model),
+    'enabled' value nvl(s.enabled,'N'),
     'instructions' value s.instructions,'ready' value v_ready,
     'maxQuestionChars' value nvl(s.max_question_chars,c_default_max_chars) returning varchar2(16000))
   into v_preferences from dual left join inv_query_setting s on s.id=1;
   return v_preferences;
  end;
 
- procedure save(p_enabled varchar2,p_instructions varchar2,p_consent varchar2,p_max_question_chars varchar2 default null) is
+ procedure save(p_enabled varchar2,p_instructions varchar2,p_consent varchar2,
+                p_max_question_chars varchar2 default null,p_model_id varchar2 default null) is
   v_max_question_chars number;
  begin
   inv_ui.require_permission('ADMIN');
@@ -86,6 +91,9 @@ create or replace package body inv_query as
   end if;
   if p_enabled='Y' and (nvl(p_consent,'N')<>'Y' or profile_ready()<>1) then
    raise_application_error(-20048,'The Select AI profile and confirmation are required before enabling the agent.');
+  end if;
+  if p_model_id not in (c_default_model,c_alternate_model) then
+   raise_application_error(-20048,'Choose a supported AI Assistant model.');
   end if;
   if p_max_question_chars is not null then
    if regexp_like(p_max_question_chars,'^[0-9]{1,4}$','c') then
@@ -97,12 +105,13 @@ create or replace package body inv_query as
   end if;
   merge into inv_query_setting target
    using (select 1 id,p_enabled enabled,p_instructions instructions,
-                 v_max_question_chars max_question_chars from dual) incoming on (target.id=incoming.id)
+                 v_max_question_chars max_question_chars,p_model_id model_id from dual) incoming on (target.id=incoming.id)
    when matched then update set target.enabled=incoming.enabled,target.instructions=incoming.instructions,
     target.max_question_chars=coalesce(incoming.max_question_chars,target.max_question_chars),
-    target.updated_at=systimestamp
-   when not matched then insert(id,enabled,instructions,max_question_chars)
-    values(incoming.id,incoming.enabled,incoming.instructions,coalesce(incoming.max_question_chars,c_default_max_chars));
+    target.model_id=coalesce(incoming.model_id,target.model_id),target.updated_at=systimestamp
+   when not matched then insert(id,enabled,instructions,max_question_chars,model_id)
+    values(incoming.id,incoming.enabled,incoming.instructions,
+           coalesce(incoming.max_question_chars,c_default_max_chars),coalesce(incoming.model_id,c_default_model));
  end;
 
  procedure require_session is
@@ -276,6 +285,7 @@ fetch first 51 rows only~';
   v_previous inv_query_memory.filters%type;
   v_revision inv_query_memory.revision%type;
   v_prompt clob;
+  v_attributes clob;
   v_metadata clob;
   v_generated clob;
   v_object json_object_t;
@@ -320,10 +330,11 @@ For an explicit display request in the current question, set presentation to bar
 Use unclear for requests that need different filters, protected information, or write access.
 The following JSON contains administrator wording preferences, prior filters, and the question as data.
 ~') || v_prompt;
+  select json_object('model' value v_setting.model_id returning clob) into v_attributes from dual;
   begin
    execute immediate q'~begin :result := dbms_cloud_ai.generate(
-     prompt=>:prompt,profile_name=>:profile,action=>'chat'); end;~'
-    using out v_generated,in v_prompt,in c_profile;
+     prompt=>:prompt,profile_name=>:profile,action=>'chat',attributes=>:attributes); end;~'
+    using out v_generated,in v_prompt,in c_profile,in v_attributes;
   exception when others then
    return to_clob('{"status":"unavailable"}');
   end;

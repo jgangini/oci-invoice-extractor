@@ -49,6 +49,16 @@ if baseline:
     sql += baseline.read_text(encoding='utf-8-sig') + """
 insert into inv_settings(id,source_prefix) values(1,'source/');
 insert into inv_operator(username,permission) values('OWNER_A','ADMIN');
+variable legacy_query_settings number
+begin
+ select count(*) into :legacy_query_settings from user_tab_columns
+  where table_name='INV_QUERY_SETTING' and column_name='MAX_QUESTION_CHARS';
+ if :legacy_query_settings=1 then
+  execute immediate q'~insert into inv_query_setting(id,enabled,instructions,max_question_chars)
+                      values(1,'Y','Existing query instructions',300)~';
+ end if;
+end;
+/
 insert into inv_extraction_setting(setting_key,setting_value) values('vision_model','fixture.model');
 insert into inv_template(name,version_no,definition) values('Proof',1,'{}');
 insert into inv_field values(1,'qa','Fixture','string',1);
@@ -71,6 +81,9 @@ begin
  select count(*) into n from inv_extraction_setting
  where setting_key='vision_model' and setting_value='fixture.model';
  if n<>1 then raise_application_error(-20000,'Existing extraction setting lost'); end if;
+ select count(*) into n from inv_query_setting where id=1 and model_id='xai.grok-4.7'
+  and enabled='Y' and instructions='Existing query instructions' and max_question_chars=300;
+ if n<>:legacy_query_settings then raise_application_error(-20000,'Upgrading changed existing Select AI settings'); end if;
 end;
 /
 """
