@@ -2,6 +2,7 @@ import io
 import json
 import os
 from pathlib import Path
+from textwrap import dedent
 import re
 import sys
 from types import SimpleNamespace
@@ -12,6 +13,60 @@ from deploy.hooks import post_apply, preflight
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_query_profile_uses_only_the_pinned_model_and_operational_views(self):
+        manifest = json.loads((preflight.ROOT / "terraform/deploy-studio.json").read_text(encoding="utf-8"))
+        self.assertIn("deployment_compartment_id", manifest["outputs"])
+        self.assertFalse(preflight.validate_query_profile({}, "sa-saopaulo-1"))
+        self.assertTrue(preflight.validate_query_profile({"query_agent_profile": "prepare"}, "us-ashburn-1"))
+        with self.assertRaises(preflight.InputError):
+            preflight.validate_query_profile({"query_agent_profile": "prepare"}, "sa-saopaulo-1")
+        owner = MagicMock()
+        post_apply.install_query_profile(owner, "us-ashburn-1", "test-compartment")
+        statement = owner.cursor.return_value.__enter__.return_value.execute
+        attributes = json.loads(statement.call_args.kwargs["attributes"])
+        self.assertEqual(attributes["model"], "xai.grok-4.7")
+        self.assertEqual(attributes["credential_name"], "OCI$RESOURCE_PRINCIPAL")
+        self.assertTrue(attributes["enforce_object_list"])
+        self.assertEqual({view["name"] for view in attributes["object_list"]},
+                         {"INV_AI_MONITORING", "INV_AI_TEMPLATES", "INV_AI_AMOUNTS"})
+
+    def test_apex_settings_and_query_export_matches_the_editable_blocks(self):
+        export = (preflight.ROOT / "apex/f100.sql").read_text(encoding="utf-8")
+        pages = preflight.ROOT / "apex/app/pages"
+        self.assertEqual(export.count(",p_static_id=>'query-settings'"), 1)
+        self.assertNotIn("prompt --application/pages/page_00014\n", export)
+        self.assertNotIn(",p_static_id=>'query-agent'", export)
+        self.assertIn(",p_static_id=>'dashboards'", export)
+        self.assertIn(",p_javascript_file_urls=>'#APP_FILES#invoice-assistant.js'", export)
+        assistant = export.split("prompt --application/shared_components/files/invoice_assistant_js\n", 1)[1]
+        assistant = assistant.split("wwv_flow_imp_shared.create_app_static_file(", 1)[0]
+        encoded = re.findall(r"wwv_flow_imp\.g_varchar2_table\(\d+\) := '([0-9A-F]+)';", assistant)
+        asset = pages.parent / "shared-components/static-files/invoice-assistant.js"
+        self.assertEqual(bytes.fromhex("".join(encoded)), asset.read_text(encoding="utf8").encode("utf8"))
+        for page_id in (0, 12, 15):
+            source = next(pages.glob(f"p{page_id:05d}-*.apx")).read_text(encoding="utf-8")
+            label = f"prompt --application/pages/page_{page_id:05d}\n"
+            self.assertEqual(export.count(label), 1)
+            page_sql = export.split(label, 1)[1].split("prompt --application/pages/", 1)[0]
+            blocks = re.findall(r"(?m)^[ \t]*```\w+\n([\s\S]*?)^[ \t]*```", source)
+            self.assertTrue(blocks)
+            for block in blocks:
+                quoted = ",\n".join("'" + line.replace("'", "''") + "'" for line in dedent(block).rstrip("\n").splitlines())
+                self.assertIn(quoted, page_sql)
+        launcher = export.split(",p_static_id=>'query_launcher'", 1)[1].split("end;\n/\n", 1)[0]
+        self.assertIn(",p_plug_required_role=>wwv_flow_imp.id(6403543974332343)", launcher)
+        processes = (pages.parent / "shared-components/app-processes.apx").read_text(encoding="utf-8")
+        for name in ("ASK_QUERY_AGENT", "CLEAR_QUERY_MEMORY", "RESTORE_QUERY_CONVERSATION", "MANAGE_INV_DASHBOARDS",
+                     "MANAGE_INV_CONVERSATIONS"):
+            label = f",p_process_name=>'{name}'"
+            self.assertEqual(export.count(label), 1)
+            process_sql = export.split(label, 1)[1].split("end;\n/\n", 1)[0]
+            self.assertIn(",p_security_scheme=>wwv_flow_imp.id(6403543974332343)", process_sql)
+            process = processes.split(f"    name: {name}", 1)[1]
+            plsql = re.search(r"(?m)^[ \t]*```plsql\n([\s\S]*?)^[ \t]*```", process)[1]
+            self.assertIn(",\n".join("'" + line.replace("'", "''") + "'" for line in dedent(plsql).rstrip("\n").splitlines()),
+                          process_sql)
+
     def test_public_ipv4_requires_an_explicit_cidr_prefix(self):
         for value in ("0.0.0.0/0", "8.8.8.8/32, 1.1.1.0/24", "8.8.8.8/32,1.1.1.1/32"):
             with self.subTest(value=value):

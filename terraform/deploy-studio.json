@@ -134,6 +134,10 @@
           {
             "kind": "field",
             "name": "autonomous_database_admin_password"
+          },
+          {
+            "kind": "field",
+            "name": "query_agent_profile"
           }
         ]
       },
@@ -317,6 +321,17 @@
           "field": "autonomous_database_mode",
           "equals": "new"
         }
+      },
+      {
+        "name": "query_agent_profile",
+        "label": "Select AI query profile",
+        "type": "select",
+        "required": true,
+        "default": "skip",
+        "options": [
+          {"value": "skip", "label": "Skip profile preparation and disable the agent"},
+          {"value": "prepare", "label": "Prepare Grok 4.7 profile"}
+        ]
       },
       {
         "name": "existing_autonomous_database_id",
@@ -536,6 +551,7 @@
     "function_id",
     "function_invoke_url",
     "bucket_compartment_id",
+    "deployment_compartment_id",
     "runtime_secret_ocid",
     "admin_secret_ocid"
   ],

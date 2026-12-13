@@ -260,6 +260,35 @@ run "reuse_iam_policies_without_managing_them" {
 }
 
 # Terraform destroys this provider-mocked state at the end of the test file.
+run "query_agent_policy_is_opt_in_and_scoped_to_the_database_and_model" {
+  command = plan
+  variables {
+    query_agent_profile = "prepare"
+    access_cidrs        = "192.0.2.128/32"
+  }
+  plan_options {
+    target = [oci_identity_policy.query_agent]
+  }
+  override_resource {
+    target          = oci_database_autonomous_database.invoices[0]
+    override_during = plan
+    values = {
+      id                 = "ocid1.autonomousdatabase.oc1.iad.querytest"
+      connection_urls    = [{ apex_url = "https://db.example/ords/apex" }]
+      connection_strings = [{ profiles = [{ value = "example", tls_authentication = "SERVER", consumer_group = "LOW", host_format = "FQDN", protocol = "TCPS" }] }]
+    }
+  }
+  assert {
+    condition = one(oci_identity_policy.query_agent[0].statements) == join(" ", [
+      "Allow any-user to use generative-ai-chat in compartment id ocid1.compartment.oc1..deployment where all {",
+      "request.principal.type='autonomousdatabase', request.principal.id='ocid1.autonomousdatabase.oc1.iad.querytest',",
+      "target.model.id='xai.grok-4.7'", "}",
+    ])
+    error_message = "Only the configured Autonomous Database may call the selected Grok model."
+  }
+}
+
+# Terraform destroys this provider-mocked state at the end of the test file.
 run "reuse_functions_application" {
   command = apply
   variables {

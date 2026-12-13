@@ -9,7 +9,7 @@ import time
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from deploy.hooks.database_target import DatabaseTargetError, SCHEMAS, installation_profile, schema_identity
-from deploy.hooks.preflight import ROOT, config_for, context_file, password_valid, read_password
+from deploy.hooks.preflight import ROOT, SQL_FILES, config_for, context_file, password_valid, read_password, validate_query_profile
 
 
 WORKSPACE = "INVOICES"
@@ -61,7 +61,7 @@ def prepare_account(cur, name, profile, runtime_password):
     cur.execute(f"grant create session to {name}")
 
 
-def prepare_users(admin, runtime_password):
+def prepare_users(admin, runtime_password, *, query_profile=False):
     if not password_valid(runtime_password, "INV_FN"):
         raise ValueError("Invalid runtime password")
     with admin.cursor() as cur:
@@ -73,6 +73,8 @@ def prepare_users(admin, runtime_password):
         cur.execute("alter user INV_DATA quota unlimited on DATA")
         cur.execute("grant create table, create view, create procedure, create sequence to INV_DATA")
         cur.execute("grant execute on DBMS_CLOUD to INV_DATA")
+        if query_profile:
+            cur.execute("grant execute on DBMS_CLOUD_AI to INV_DATA")
 
 
 @contextmanager
@@ -113,8 +115,10 @@ def regional_endpoints(region, outputs):
     return (invoke[1], storage_host), f"{endpoint}/n/{namespace}/b/{bucket}/o/"
 
 
-def enable_retry(admin, region, outputs, *, existing_database=False):
+def enable_retry(admin, region, outputs, *, existing_database=False, query_profile=False):
     hosts, object_base_url = regional_endpoints(region, outputs)
+    if query_profile:
+        hosts += (f"inference.generativeai.{region}.oci.oraclecloud.com",)
     with admin.cursor() as cur:
         if not scalar(cur, "select count(*) from dba_credentials where owner='ADMIN' and credential_name='OCI$RESOURCE_PRINCIPAL'"):
             if existing_database:
@@ -130,12 +134,14 @@ def enable_retry(admin, region, outputs, *, existing_database=False):
     return object_base_url
 
 
-def install_data(session, outputs, operator, object_base_url, catalog):
+def install_data(session, outputs, operator, object_base_url, catalog, *, query_profile=False):
     import oracledb
 
     with session.cursor() as cur:
-        for name in ("schema", "api", "uploads", "grants"):
+        for name in SQL_FILES[:-1]:
             execute_script(cur, name)
+        if not query_profile:
+            cur.execute("update inv_query_setting set enabled='N',updated_at=systimestamp where enabled='Y'")
         cur.execute("""merge into inv_settings t using
             (select 1 id,:url invoke_url,:prefix source_prefix,:base object_base_url,
                 :compartment deployment_compartment_id from dual) s on (t.id=s.id)
@@ -151,6 +157,36 @@ def install_data(session, outputs, operator, object_base_url, catalog):
             when not matched then insert(username,permission) values(s.username,'ADMIN')""", name=operator)
         if scalar(cur, "select count(*) from user_objects where status='INVALID'"):
             raise RuntimeError("Invalid database objects")
+    session.commit()
+
+
+def install_query_profile(session, region, compartment):
+    attributes = json.dumps({
+        "provider": "oci",
+        "credential_name": "OCI$RESOURCE_PRINCIPAL",
+        "oci_compartment_id": compartment,
+        "region": region,
+        "model": "xai.grok-4.7",
+        "object_list": [{"owner": "INV_DATA", "name": view}
+                        for view in ("INV_AI_MONITORING", "INV_AI_TEMPLATES", "INV_AI_AMOUNTS")],
+        "comments": True,
+        "constraints": True,
+        "enforce_object_list": True,
+        "conversation": False,
+        "temperature": 0,
+        "max_tokens": 400,
+    })
+    with session.cursor() as cur:
+        cur.execute("""declare
+          existing number;
+        begin
+          select count(*) into existing from user_cloud_ai_profiles where profile_name='INV_QUERY_AGENT';
+          if existing=0 then
+            dbms_cloud_ai.create_profile(profile_name=>'INV_QUERY_AGENT',attributes=>:attributes);
+          else
+            dbms_cloud_ai.set_attributes(profile_name=>'INV_QUERY_AGENT',attributes=>:attributes);
+          end if;
+        end;""", attributes=attributes)
     session.commit()
 
 
@@ -303,6 +339,7 @@ def install(stages):
     from deploy.hooks.admin_password import configure_admin_password
     secret_inputs = context_file("DEPLOY_STUDIO_SECRETS")["inputs"]
     operator_password = secret_inputs["apex_operator_password"]
+    query_profile = validate_query_profile(inputs, context["region"])
     secrets = oci.secrets.SecretsClient(cfg)
     events = oci.events.EventsClient(cfg)
     storage = oci.object_storage.ObjectStorageClient(cfg)
@@ -317,14 +354,18 @@ def install(stages):
     stages.append("Autonomous Database connection and schema setup")
     with oracledb.connect(user="ADMIN", password=admin_password, dsn=dsn, ssl_server_dn_match=True) as admin:
         check_install_target(admin, context["deployment_id"], reserve=True)
-        prepare_users(admin, runtime_password)
+        prepare_users(admin, runtime_password, query_profile=query_profile)
         stages.append("resource principal and HTTPS access setup")
         object_base_url = enable_retry(admin, context["region"], outputs,
-                                       existing_database=inputs["autonomous_database_mode"] == "existing")
+                                       existing_database=inputs["autonomous_database_mode"] == "existing",
+                                       query_profile=query_profile)
         stages.append("data model and template installation")
         with schema_session(admin, "INV_DATA", admin_password, dsn) as owner:
-            install_data(owner, outputs, operator, object_base_url, catalog)
+            install_data(owner, outputs, operator, object_base_url, catalog, query_profile=query_profile)
             record_vision_inventory(owner, cfg, outputs["deployment_compartment_id"])
+            if query_profile:
+                stages.append("Select AI profile setup")
+                install_query_profile(owner, context["region"], outputs["deployment_compartment_id"])
         stages.append("APEX workspace and user setup")
         create_workspace(admin, operator, operator_password)
         stages.append("APEX application import")

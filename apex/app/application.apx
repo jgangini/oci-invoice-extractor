@@ -29,6 +29,9 @@ app INVOICE-EXTRACTOR (
     css {
         fileUrls: #APP_FILES#invoice.css
     }
+    javascript {
+        fileUrls: #APP_FILES#invoice-assistant.js
+    }
     userInterface {
         currentTheme: @universal-theme
         globalPage: 0

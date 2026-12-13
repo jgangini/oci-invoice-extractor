@@ -452,5 +452,677 @@ page 0 (
             template: @/blank-with-attributes
         }
     )
-)
 
+    region query_launcher (
+        name: Query Agent Launcher
+        type: staticContent
+        source {
+            htmlCode:
+            ```html
+            <style>
+              .inv-query-launcher:not([hidden]) {
+                position: fixed;
+                inset-inline-end: calc(.875rem + env(safe-area-inset-right));
+                inset-block-end: calc(.75rem + var(--inv-query-footer, 0px));
+                z-index: 31;
+                display: inline-grid;
+                place-items: center;
+                inline-size: 2.875rem;
+                block-size: 2.875rem;
+                padding: 0;
+                color: #fff;
+                background: #292724;
+                border: 1px solid #504942;
+                border-radius: .75rem;
+                box-shadow: 0 2px 8px #0003;
+              }
+              .inv-query-launcher:hover { background: #49433d; }
+              .inv-query-launcher:focus-visible { --inv-control-focus: #ece4dc; }
+              body:has(> #inv-query-dialog[open]) > .inv-query-launcher { visibility: hidden; }
+              /* Anchored dropdown motion adapted from transitions.dev. */
+              :is(.inv-query-dialog, .inv-query-motion-dialog) {
+                --inv-query-open-duration: 250ms;
+                --inv-query-close-duration: 150ms;
+                --inv-query-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+              }
+              .inv-query-dialog {
+                position: fixed;
+                inset: calc(.75rem + var(--inv-query-header, 0px)) calc(.875rem + env(safe-area-inset-right))
+                  calc(.75rem + var(--inv-query-footer, 0px)) auto;
+                inline-size: min(400px, calc(100vw - 1.75rem - env(safe-area-inset-right)));
+                block-size: auto;
+                max-block-size: none;
+                margin: 0;
+                padding: 0;
+                overflow: hidden;
+                color: var(--ut-body-text-color, var(--inv-neutral-ink));
+                background: var(--ut-region-background-color, Canvas);
+                border: 1px solid var(--inv-neutral-border);
+                border-radius: .625rem;
+                box-shadow: 0 12px 40px #0003;
+                transform-origin: bottom right;
+                transform: scale(.97);
+                opacity: 0;
+                transition: transform var(--inv-query-open-duration) var(--inv-query-motion-ease),
+                  opacity var(--inv-query-open-duration) var(--inv-query-motion-ease),
+                  inline-size var(--inv-query-open-duration) var(--inv-query-motion-ease),
+                  inset-block-start var(--inv-query-open-duration) var(--inv-query-motion-ease),
+                  inset-block-end var(--inv-query-open-duration) var(--inv-query-motion-ease),
+                  right var(--inv-query-open-duration) var(--inv-query-motion-ease);
+              }
+              .inv-query-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+              .inv-query-dialog[data-layout="expanded"] {
+                /* Match the centered APEX content area and its 1rem gutters. */
+                --inv-query-available-width: calc(100% - var(--inv-query-main-left, 0px));
+                inset: calc(var(--inv-query-header, 0px) + 1rem)
+                  calc(1rem + max(0px, (var(--inv-query-available-width) - 96rem) / 2))
+                  var(--inv-query-footer, 0px) auto;
+                box-sizing: border-box;
+                inline-size: calc(min(96rem, var(--inv-query-available-width)) - 2rem);
+                max-inline-size: none;
+                border-block-end-width: 0;
+                border-radius: .75rem .75rem 0 0;
+                box-shadow: none;
+              }
+              .inv-query-dialog[data-motion="open"] { transform: scale(1); opacity: 1; }
+              .inv-query-dialog[data-motion="closing"] {
+                transform: scale(.99);
+                transition-duration: var(--inv-query-close-duration);
+                pointer-events: none;
+              }
+              .inv-query-dialog::backdrop {
+                background: #16141245;
+                opacity: 0;
+                transition: opacity var(--inv-query-open-duration) var(--inv-query-motion-ease);
+              }
+              .inv-query-dialog[data-motion="open"]::backdrop { opacity: 1; }
+              .inv-query-dialog[data-motion="closing"]::backdrop { transition-duration: var(--inv-query-close-duration); }
+              .inv-query-dialog > header {
+                position: relative;
+                z-index: 1;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: .75rem;
+                padding: .625rem 1rem;
+                background: var(--inv-neutral-wash);
+                color: var(--inv-neutral-ink);
+                border-block-end: 1px solid var(--inv-neutral-border);
+              }
+              .inv-query-dialog h2 { margin: 0; color: inherit; font-size: 1.125rem; font-weight: 650; line-height: 1.25; }
+              .inv-query-heading { display: flex; align-items: center; min-inline-size: 0; gap: .5rem; }
+              .inv-query-header-actions { display: flex; gap: .5rem; }
+              .inv-query-header-button {
+                display: inline-grid;
+                place-items: center;
+                inline-size: 2.25rem;
+                block-size: 2.25rem;
+                padding: 0;
+              }
+              .inv-query-dialog > header .inv-query-header-button {
+                --a-button-focus-border-color: transparent;
+                border-color: transparent;
+                background: transparent;
+                color: inherit;
+              }
+              .inv-query-dialog > header .inv-query-header-button:hover { background: var(--inv-neutral-border); }
+              .inv-query-dialog > header .inv-query-menu-items { color: var(--ut-body-text-color, var(--inv-neutral-ink)); }
+              .inv-query-heading [data-query-sessions] { position: relative; flex: none; }
+              .inv-query-heading .t-Header-controlsIcon { inset-inline-start: calc(50% - .5rem); }
+              @layer inv-query-icon-fallback {
+                .inv-query-heading .t-Header-controlsIcon,
+                .inv-query-heading .t-Header-controlsIcon::before,
+                .inv-query-heading .t-Header-controlsIcon::after {
+                  position: absolute; block-size: .125rem; border-radius: .25rem; background: currentColor; content: "";
+                }
+                .inv-query-heading .t-Header-controlsIcon { inset-block-start: calc(50% - .0625rem); inline-size: 1rem; }
+                .inv-query-heading .t-Header-controlsIcon::before { inset: -.3125rem auto auto 0; inline-size: .75rem; }
+                .inv-query-heading .t-Header-controlsIcon::after { inset: auto auto -.3125rem 0; inline-size: .5rem; }
+              }
+              .inv-query-menu { position: relative; }
+              .inv-query-menu summary { cursor: pointer; list-style: none; }
+              .inv-query-menu summary::-webkit-details-marker { display: none; }
+              .inv-query-menu-items {
+                position: absolute;
+                z-index: 2;
+                inset: calc(100% + .4rem) 0 auto auto;
+                display: grid;
+                inline-size: max-content;
+                padding: .25rem;
+                background: var(--ut-region-background-color, Canvas);
+                border: 1px solid var(--inv-neutral-border);
+                border-radius: .5rem;
+                box-shadow: 0 .375rem 1.125rem #0002;
+                transform-origin: top right;
+              }
+              .inv-query-menu[open] .inv-query-menu-items { animation: inv-query-menu-in 150ms var(--inv-query-motion-ease); }
+              @keyframes inv-query-menu-in { from { opacity: 0; transform: scale(.97); } }
+              .inv-query-menu-items button, .inv-query-conversations button {
+                padding: .5rem .75rem;
+                text-align: start;
+                overflow-wrap: anywhere;
+                border: 0;
+                border-radius: .375rem;
+                background: transparent;
+                color: inherit;
+              }
+              .inv-query-menu-items button:not(:disabled):hover { background: var(--inv-neutral-wash); }
+              .inv-query-conversations button:hover, .inv-query-conversations button[aria-current] {
+                background: var(--inv-neutral-border);
+              }
+              .inv-query-conversations button[aria-current] { font-weight: 600; }
+              .inv-query-close-tip {
+                position: absolute;
+                inset: calc(100% + .25rem) 1rem auto auto;
+                padding: .375rem .625rem;
+                border-radius: .375rem;
+                background: var(--inv-neutral-ink);
+                color: #fff;
+                font-size: .75rem;
+                opacity: 0;
+                scale: .98;
+                transform-origin: top right;
+                pointer-events: none;
+                transition: opacity 50ms ease-out, scale 50ms ease-out;
+              }
+              :is([data-query-close]:hover, [data-query-close]:focus-visible):not(:active) + .inv-query-close-tip {
+                opacity: 1;
+                scale: 1;
+                transition-duration: 150ms;
+                transition-delay: 80ms;
+              }
+              /* Panel reveal adapted from transitions.dev for a left sidebar. */
+              .inv-query-workspace { display: grid; position: relative; min-block-size: 0; --inv-conversations-duration: 350ms; }
+              .inv-query-workspace:has(.inv-query-conversations:not([hidden])) { --inv-conversations-duration: 400ms; }
+              .inv-query-conversations {
+                position: absolute;
+                z-index: 1;
+                inset: 0 auto 0 0;
+                inline-size: min(17rem, 86%);
+                min-block-size: 0;
+                overflow: auto;
+                padding: .875rem .625rem;
+                background: var(--ut-region-background-color, Canvas);
+                color: var(--inv-neutral-ink);
+                border-inline-end: 1px solid var(--inv-neutral-border);
+                box-shadow: .25rem 0 1rem #0002;
+                opacity: 1;
+                translate: 0;
+                transition: translate var(--inv-conversations-duration) var(--inv-query-motion-ease),
+                  opacity var(--inv-conversations-duration) var(--inv-query-motion-ease),
+                  display var(--inv-conversations-duration) allow-discrete;
+              }
+              .inv-query-conversations[hidden] { display: none; opacity: 0; translate: -.75rem 0; }
+              @starting-style {
+                .inv-query-conversations:not([hidden]) { opacity: 0; translate: -.75rem 0; }
+              }
+              .inv-query-conversations h3, .inv-query-conversations p { margin: .125rem .5rem .625rem; color: inherit; }
+              .inv-query-conversations h3 { font-size: .9375rem; font-weight: 600; line-height: 1.35; }
+              .inv-query-conversations ul { display: grid; gap: .25rem; margin: 0; padding: 0; list-style: none; }
+              .inv-query-conversations button { inline-size: 100%; }
+              .inv-query-dialog .inv-query-chat { grid-template-rows: minmax(0, 1fr) auto; min-block-size: 0; min-inline-size: 0; }
+              .inv-query-dialog[data-layout="expanded"] .inv-query-chat {
+                box-sizing: border-box;
+                inline-size: min(100%, 60rem);
+                justify-self: center;
+              }
+              @media (min-width: 48rem) {
+                .inv-query-dialog[data-layout="expanded"] .inv-query-workspace {
+                  grid-template-columns: 0px minmax(0, 1fr);
+                  transition: grid-template-columns var(--inv-conversations-duration) var(--inv-query-motion-ease);
+                }
+                .inv-query-dialog[data-layout="expanded"] .inv-query-workspace:has(.inv-query-conversations:not([hidden])) {
+                  grid-template-columns: min(17rem, 27%) minmax(0, 1fr);
+                }
+                .inv-query-dialog[data-layout="expanded"] .inv-query-conversations {
+                  position: static;
+                  inline-size: auto;
+                  overflow-x: hidden;
+                  grid-area: 1 / 1;
+                  box-shadow: none;
+                }
+                .inv-query-dialog[data-layout="expanded"] .inv-query-chat { grid-area: 1 / 2; }
+              }
+              @media (prefers-reduced-motion: reduce) {
+                .inv-query-menu[open] .inv-query-menu-items { animation: none; }
+                .inv-query-conversations, .inv-query-dialog[data-layout="expanded"] .inv-query-workspace { transition: none; }
+              }
+              .inv-query-dialog:not([data-layout="expanded"]) [data-query-expand] .inv-query-restore-icon,
+              .inv-query-dialog[data-layout="expanded"] [data-query-expand] .inv-query-expand-icon { display: none; }
+              /* Message motion adapted from iMessage Style Chat on transitions.dev. */
+              .inv-query-chat, .inv-dashboard-page {
+                --stage-bg: var(--inv-neutral-wash);
+                --stage-fg: var(--ut-body-text-color, var(--inv-neutral-ink));
+                --stage-muted: var(--ut-body-text-color, var(--inv-neutral-muted));
+                --stage-border: var(--inv-neutral-border);
+                --stage-surface: var(--ut-region-background-color, Canvas);
+                --stage-accent: var(--inv-neutral-ink);
+                --stage-on-accent: #fff;
+                --msg-in-dur: 500ms;
+                --msg-fade-dur: 400ms;
+                --ease-bounce: cubic-bezier(.34, 1.36, .64, 1);
+                --ease-smooth-out: cubic-bezier(.22, 1, .36, 1);
+                --typing-dur: 1200ms;
+                display: grid;
+                gap: .75rem;
+                padding: .875rem 1rem;
+                color: var(--stage-fg);
+              }
+              .inv-query-chat p { margin: 0; }
+              .inv-query-chat [role="status"]:empty { display: none; }
+              .inv-query-history {
+                display: flex;
+                flex-direction: column;
+                gap: .75rem;
+                min-block-size: 0;
+                max-block-size: 50dvh;
+                padding: .375rem .125rem;
+                overflow-y: auto;
+                overscroll-behavior: contain;
+                scrollbar-gutter: stable;
+                border: 0;
+                background: var(--stage-surface);
+              }
+              .inv-query-dialog .inv-query-history { max-block-size: none; }
+              .inv-query-dialog .inv-query-turn:first-child { margin-block-start: auto; }
+              .inv-query-turn { display: flex; flex-direction: column; flex: none; gap: .375rem; min-inline-size: 0; }
+              .inv-query-bubble {
+                align-self: flex-start;
+                max-inline-size: 90%;
+                padding: .5rem .75rem;
+                border-radius: 1.125rem 1.125rem 1.125rem .375rem;
+                background: color-mix(in srgb, var(--stage-fg) 5%, var(--stage-bg));
+                overflow-wrap: anywhere;
+                transform-origin: left bottom;
+                animation: inv-query-pop var(--msg-in-dur) var(--ease-bounce) both,
+                  inv-query-fade var(--msg-fade-dur) var(--ease-smooth-out) both;
+              }
+              .inv-query-bubble.inv-query-question {
+                align-self: flex-end;
+                max-inline-size: 78%;
+                border-radius: 1.125rem 1.125rem .375rem 1.125rem;
+                background: var(--stage-accent);
+                color: var(--stage-on-accent);
+                transform-origin: right bottom;
+                white-space: pre-wrap;
+              }
+              .inv-query-turn[data-restored] .inv-query-bubble { animation: none; }
+              @keyframes inv-query-pop {
+                from { transform: translateY(8px) scale(.92); }
+                to { transform: none; }
+              }
+              @keyframes inv-query-fade {
+                from { opacity: 0; filter: blur(2px); }
+                to { opacity: 1; filter: blur(0); }
+              }
+              .inv-query-answer { display: grid; gap: .5rem; }
+              .inv-query-result-heading { display: flex; align-items: center; min-inline-size: 0; gap: .75rem; }
+              .inv-query-result-heading > p { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+              .inv-query-result-heading .inv-query-result-actions { min-inline-size: 0; justify-content: flex-end; flex-wrap: nowrap; }
+              .inv-query-result-heading .inv-query-view { min-inline-size: 0; }
+              .inv-query-result-heading .inv-query-result-actions button {
+                flex: none;
+                min-block-size: 2rem;
+                font-size: .8rem;
+              }
+              .inv-query-result-heading .inv-query-result-actions button:has(svg) { display: inline-grid; place-items: center; padding: .375rem; min-inline-size: 2rem; }
+              .inv-query-answer:has(.inv-query-results) {
+                box-sizing: border-box;
+                inline-size: min(100%, 34rem);
+                max-inline-size: 100%;
+              }
+              .inv-query-answer .inv-query-total { text-align: center; font-size: 1.5rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+              .inv-query-view {
+                justify-self: start;
+                max-inline-size: 100%;
+                min-block-size: 2rem;
+                padding: .25rem .5rem;
+                border: 1px solid var(--inv-neutral-border);
+                border-radius: .5rem;
+                background: var(--stage-surface);
+                color: inherit;
+                font: inherit;
+              }
+              /* Card resize adapted from transitions.dev for chart and table views. */
+              .inv-query-chart-output {
+                --resize-dur: 300ms;
+                --resize-ease: var(--inv-query-motion-ease);
+                min-inline-size: 0;
+              }
+              .inv-query-chart { margin: 0; max-block-size: 16rem; overflow: auto; }
+              .inv-query-chart-output .inv-query-chart[data-view="pie"] { max-block-size: 20rem; }
+              .inv-query-chart ul { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+              .inv-query-chart li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: .125rem .5rem; }
+              .inv-query-chart strong { font-variant-numeric: tabular-nums; }
+              .inv-query-bar { grid-column: 1 / -1; block-size: .875rem; border-radius: .25rem; background: var(--stage-border); }
+              .inv-query-bar span { display: block; block-size: 100%; border-radius: inherit; }
+              .inv-query-pie-wrap { position: relative; inline-size: min(100%, 13rem); margin: .25rem auto .5rem; }
+              .inv-query-pie { display: block; inline-size: 100%; aspect-ratio: 1; }
+              .inv-query-pie path { cursor: help; }
+              .inv-query-pie path.is-highlighted { stroke: var(--stage-surface); stroke-width: 1.5; }
+              .inv-query-chart-tooltip {
+                position: absolute;
+                transform: translateX(-50%);
+                inline-size: max-content;
+                max-inline-size: 100%;
+                box-sizing: border-box;
+                padding: .35rem .5rem;
+                border-radius: .375rem;
+                background: var(--stage-accent);
+                color: var(--stage-on-accent);
+                text-align: center;
+                overflow-wrap: anywhere;
+                pointer-events: none;
+              }
+              .inv-query-pie-tooltip { inset: .5rem auto auto 50%; }
+              .inv-query-bar-tooltip { z-index: 1; }
+              .inv-query-chart .inv-query-pie-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: .125rem .5rem; }
+              .inv-query-chart .inv-query-pie-legend li { display: block; }
+              .inv-query-pie-legend button {
+                display: inline-flex;
+                align-items: center;
+                gap: .375rem;
+                padding: .25rem .375rem;
+                border: 0;
+                border-radius: .375rem;
+                background: transparent;
+                color: inherit;
+                font: inherit;
+                cursor: pointer;
+              }
+              .inv-query-pie-legend button:hover { background: var(--stage-bg); }
+              .inv-query-key { flex: none; inline-size: .625rem; block-size: .625rem; border-radius: 50%; }
+              .inv-query-result-actions, .inv-dashboard-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+              .inv-query-aux-dialog {
+                inline-size: min(30rem, calc(100vw - 2rem));
+                max-block-size: calc(100dvh - 2rem);
+                padding: 1rem;
+                border: 1px solid var(--inv-neutral-border);
+                border-radius: .625rem;
+                background: var(--ut-region-background-color, Canvas);
+                color: var(--ut-body-text-color, var(--inv-neutral-ink));
+              }
+              .inv-query-aux-dialog::backdrop { background: #16141245; }
+              .inv-query-aux-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+              .inv-query-aux-dialog h2 { margin: 0; font-size: 1.125rem; }
+              .inv-query-aux-dialog label { margin-block: .75rem; }
+              .inv-query-aux-dialog label[hidden] { display: none; }
+              #inv-query-save-dialog > .inv-query-result-actions { justify-content: flex-end; }
+              #inv-query-save-dialog [data-dashboard-target-field]:focus-within { outline: 2px solid var(--inv-control-focus) !important; outline-offset: 2px; }
+              #inv-query-save-dialog [data-dashboard-name-field]:focus-within { border-color: var(--inv-control-focus); }
+              #inv-query-save-dialog :is([data-dashboard-target-field], [data-dashboard-name-field]) > span { text-decoration: none; }
+              .inv-query-aux-dialog [role="status"]:empty, .inv-dashboard-page [role="status"]:empty { display: none; }
+              /* Centered modal motion adapted from transitions.dev. */
+              .inv-query-sql-dialog { inline-size: min(52rem, calc(100vw - 2rem)); }
+              .inv-query-motion-dialog {
+                transform: scale(.96);
+                opacity: 0;
+                transition: transform var(--inv-query-open-duration) var(--inv-query-motion-ease),
+                  opacity var(--inv-query-open-duration) var(--inv-query-motion-ease);
+              }
+              .inv-query-motion-dialog::backdrop { opacity: 0; transition: opacity var(--inv-query-open-duration) var(--inv-query-motion-ease); }
+              .inv-query-motion-dialog[data-motion="open"] { transform: scale(1); opacity: 1; }
+              .inv-query-motion-dialog[data-motion="open"]::backdrop { opacity: 1; }
+              .inv-query-motion-dialog[data-motion="closing"], .inv-query-motion-dialog[data-motion="closing"]::backdrop {
+                transition-duration: var(--inv-query-close-duration);
+              }
+              .inv-query-motion-dialog[data-motion="closing"] { pointer-events: none; }
+              @media (prefers-reduced-motion: reduce) {
+                .inv-query-motion-dialog, .inv-query-motion-dialog::backdrop { transition: none; }
+              }
+              .inv-query-sql-dialog pre {
+                max-block-size: min(58dvh, 28rem);
+                margin: .375rem 0 0;
+                padding: .625rem;
+                border-radius: .375rem;
+                background: var(--inv-neutral-wash);
+                font-size: .875rem;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+                overflow: auto;
+                scrollbar-width: thin;
+                scrollbar-color: #a29c95 transparent;
+              }
+              .inv-query-typing { display: flex; gap: .25rem; padding: .875rem .75rem; }
+              .inv-query-typing i {
+                inline-size: 6px;
+                block-size: 6px;
+                border-radius: 50%;
+                background: var(--stage-muted);
+                animation: inv-query-dot var(--typing-dur) ease-in-out infinite;
+              }
+              .inv-query-typing i:nth-of-type(2) { animation-delay: calc(var(--typing-dur) * .15); }
+              .inv-query-typing i:nth-of-type(3) { animation-delay: calc(var(--typing-dur) * .3); }
+              @keyframes inv-query-dot {
+                0%, 60%, 100% { opacity: .35; transform: none; }
+                30% { opacity: 1; transform: translateY(-2px); }
+              }
+              .inv-query-composer { display: grid; gap: .375rem; }
+              .inv-query-composer-field {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) auto;
+                align-items: end;
+                gap: .375rem;
+                padding: .375rem;
+                border: 1px solid var(--stage-border);
+                border-radius: 1rem;
+                background: var(--stage-surface);
+              }
+              .inv-query-composer-field:has(textarea:focus-visible) {
+                outline: 2px solid var(--inv-control-focus);
+                outline-offset: -2px;
+              }
+              .inv-query-chat .inv-query-composer-field textarea {
+                display: block;
+                box-sizing: border-box;
+                inline-size: 100%;
+                min-block-size: 2rem;
+                max-block-size: calc(5lh + .5rem);
+                field-sizing: content;
+                padding: .25rem .375rem;
+                border: 0;
+                resize: none;
+                overflow-y: auto;
+                background: transparent;
+                color: inherit;
+                font: inherit;
+                line-height: 1.45;
+                scrollbar-width: thin;
+                scrollbar-color: #a29c95 transparent;
+              }
+              .inv-query-chat .inv-query-composer-field textarea:focus-visible { outline: none !important; }
+              @supports selector(::-webkit-scrollbar) {
+                :is(.inv-query-chat .inv-query-composer-field textarea, .inv-query-sql-dialog pre) { scrollbar-width: auto; scrollbar-color: auto; }
+                :is(.inv-query-composer-field textarea, .inv-query-sql-dialog pre)::-webkit-scrollbar { width: 5px; height: 5px; }
+                :is(.inv-query-composer-field textarea, .inv-query-sql-dialog pre)::-webkit-scrollbar-button { display: none; }
+                :is(.inv-query-composer-field textarea, .inv-query-sql-dialog pre)::-webkit-scrollbar-thumb { border-radius: 5px; background: #a29c95; }
+                :is(.inv-query-composer-field textarea, .inv-query-sql-dialog pre)::-webkit-scrollbar-track { background: transparent; }
+              }
+              .inv-query-composer-field .inv-query-send {
+                display: grid;
+                place-items: center;
+                inline-size: 2rem;
+                block-size: 2rem;
+                padding: 0;
+                border: 0;
+                border-radius: 50%;
+                background: var(--stage-accent);
+                color: var(--stage-on-accent);
+                transition: transform 150ms var(--ease-smooth-out), background-color 150ms var(--ease-smooth-out),
+                  color 150ms var(--ease-smooth-out);
+              }
+              .inv-query-composer-field .inv-query-send:disabled {
+                background: var(--stage-bg);
+                color: var(--stage-muted);
+                opacity: 1;
+              }
+              .inv-query-send:active:not(:disabled) { transform: scale(.95); }
+              .inv-query-results { min-inline-size: 0; max-block-size: 16rem; }
+              .inv-query-results table { inline-size: 100%; border-spacing: 0; }
+              .inv-query-results :is(th,td) { padding: .5rem; text-align: start; border-block-end: 1px solid var(--inv-neutral-border); }
+              .inv-query-results th { position: sticky; inset-block-start: 0; background: var(--inv-neutral-wash); }
+              .inv-query-results tr:last-child td { border-block-end: 0; }
+              .inv-query-results :is(th,td):last-child { text-align: end; font-variant-numeric: tabular-nums; }
+              @media (prefers-reduced-motion: reduce) {
+                .inv-query-dialog, .inv-query-dialog::backdrop, .inv-query-close-tip,
+                .inv-query-composer-field .inv-query-send { transition: none; }
+                .inv-query-send:active:not(:disabled) { transform: none; }
+                .inv-query-bubble, .inv-query-typing i { animation: none; }
+                .inv-query-typing i { opacity: .6; }
+              }
+            </style>
+            <button type="button" class="t-Button inv-query-launcher" aria-label="Open AI Assistant"
+              title="Open AI Assistant" aria-haspopup="dialog" aria-controls="inv-query-dialog" hidden>
+              <svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" viewBox="0 0 24 24"
+                fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                <path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" />
+              </svg>
+            </button>
+            <dialog id="inv-query-dialog" class="inv-query-dialog" aria-labelledby="inv-query-dialog-title">
+              <header>
+                <div class="inv-query-heading">
+                  <button type="button" class="t-Button t-Button--icon t-Button--header t-Button--headerTree inv-query-header-button"
+                    data-query-sessions aria-label="Conversations" title="Conversations" aria-expanded="false" aria-controls="inv-query-conversations">
+                    <span class="t-Header-controlsIcon" aria-hidden="true"></span>
+                  </button>
+                  <h2 id="inv-query-dialog-title">AI Assistant</h2>
+                </div>
+                <div class="inv-query-header-actions">
+                  <details class="inv-query-menu">
+                    <summary class="t-Button inv-query-header-button" aria-label="Conversation actions" title="Conversation actions">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"
+                        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <path d="m6 9 6 6 6-6" />
+                      </svg>
+                    </summary>
+                    <div class="inv-query-menu-items">
+                      <button type="button" data-query-create>New conversation</button>
+                      <button type="button" data-query-delete disabled>Delete conversation</button>
+                    </div>
+                  </details>
+                  <button type="button" class="t-Button t-Button--icon t-Button--noLabel inv-query-header-button"
+                    data-query-expand aria-label="Maximize AI Assistant" title="Maximize AI Assistant">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"
+                      fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                      stroke-linejoin="round" aria-hidden="true" focusable="false">
+                      <g class="inv-query-expand-icon">
+                        <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+                        <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+                        <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+                        <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+                      </g>
+                      <g class="inv-query-restore-icon">
+                        <path d="M8 3v3a2 2 0 0 1-2 2H3" />
+                        <path d="M21 8h-3a2 2 0 0 1-2-2V3" />
+                        <path d="M3 16h3a2 2 0 0 1 2 2v3" />
+                        <path d="M16 21v-3a2 2 0 0 1 2-2h3" />
+                      </g>
+                    </svg>
+                  </button>
+                  <button type="button" class="t-Button t-Button--icon t-Button--noLabel inv-query-header-button"
+                    data-query-close aria-label="Minimize AI Assistant">
+                    <span class="fa fa-times" aria-hidden="true"></span>
+                  </button>
+                  <span class="inv-query-close-tip" aria-hidden="true">Minimize AI Assistant</span>
+                </div>
+              </header>
+              <div class="inv-query-workspace">
+                <aside id="inv-query-conversations" class="inv-query-conversations" aria-labelledby="inv-query-conversations-label" hidden inert>
+                  <h3 id="inv-query-conversations-label">Conversations</h3>
+                  <p data-query-no-sessions>No conversations yet.</p>
+                  <ul data-query-session-list></ul>
+                </aside>
+              <div class="inv-query-chat">
+                <div class="inv-query-history inv-scroll-frame" role="log" aria-label="Conversation" tabindex="0"></div>
+                <div class="inv-query-composer">
+                  <div class="inv-query-composer-field">
+                    <textarea rows="1" maxlength="500" class="textarea apex-item-textarea" aria-label="Question"
+                      aria-describedby="inv-query-limit"
+                      placeholder="Ask a question…"></textarea>
+                    <button type="button" class="t-Button inv-query-send" data-query-send aria-label="Send" title="Send" disabled>
+                      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"
+                        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <path d="m5 12 7-7 7 7" />
+                        <path d="M12 19V5" />
+                      </svg>
+                    </button>
+                  </div>
+                  <span id="inv-query-limit" class="u-VisuallyHidden">Maximum 500 characters.</span>
+                  <p role="status"></p>
+                </div>
+              </div>
+              </div>
+            </dialog>
+            <template id="inv-query-add-icon">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"
+                fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M5 12h14" />
+                <path d="M12 5v14" />
+              </svg>
+            </template>
+            <dialog class="inv-query-aux-dialog inv-query-motion-dialog inv-query-sql-dialog" id="inv-query-sql-dialog" aria-labelledby="inv-query-sql-title">
+              <header>
+                <h2 id="inv-query-sql-title">Query SQL</h2>
+                <button type="button" class="t-Button t-Button--icon t-Button--noLabel" data-aux-close aria-label="Close" title="Close">
+                  <span class="fa fa-times" aria-hidden="true"></span>
+                </button>
+              </header>
+              <pre tabindex="0" aria-label="SQL statement"><code></code></pre>
+            </dialog>
+            <dialog class="inv-query-aux-dialog" id="inv-query-create-dialog" aria-labelledby="inv-query-create-title">
+              <header>
+                <h2 id="inv-query-create-title">New conversation</h2>
+                <button type="button" class="t-Button t-Button--icon t-Button--noLabel" data-aux-close aria-label="Close" title="Close">
+                  <span class="fa fa-times" aria-hidden="true"></span>
+                </button>
+              </header>
+              <label class="inv-inset-label"><span>Conversation name</span>
+                <input type="text" maxlength="20" required data-query-name aria-describedby="inv-query-name-limit">
+              </label>
+              <p id="inv-query-name-limit">Maximum 20 characters.</p>
+              <button type="button" class="t-Button t-Button--hot" data-query-confirm-create disabled>Create</button>
+              <p role="status"></p>
+            </dialog>
+            <dialog class="inv-query-aux-dialog" id="inv-query-delete-dialog" aria-labelledby="inv-query-delete-title">
+              <header><h2 id="inv-query-delete-title">Delete conversation?</h2></header>
+              <p>Delete this conversation and its messages?</p>
+              <div class="inv-query-result-actions">
+                <button type="button" class="t-Button" data-aux-close>Cancel</button>
+                <button type="button" class="t-Button t-Button--hot" data-query-confirm-delete>Delete</button>
+              </div>
+              <p role="status"></p>
+            </dialog>
+            <dialog class="inv-query-aux-dialog" id="inv-query-save-dialog" aria-labelledby="inv-query-save-title">
+              <header>
+                <h2 id="inv-query-save-title">Save visualization</h2>
+                <button type="button" class="t-Button t-Button--icon t-Button--noLabel inv-query-header-button" data-aux-close aria-label="Close" title="Close">
+                  <span class="fa fa-times" aria-hidden="true"></span>
+                </button>
+              </header>
+              <label class="inv-inset-label" data-dashboard-title-field><span>Visualization title</span><input maxlength="100" data-dashboard-title></label>
+              <label class="inv-inset-label" data-dashboard-target-field><span>Dashboard</span><select data-dashboard-target></select></label>
+              <label class="inv-inset-label" data-dashboard-name-field><span>Dashboard name</span><input maxlength="100" data-dashboard-name></label>
+              <div class="inv-query-result-actions">
+                <button type="button" class="t-Button t-Button--hot" data-dashboard-submit>Save</button>
+              </div>
+              <p role="status" data-dashboard-save-status></p>
+            </dialog>
+            ```
+        }
+        layout {
+            sequence: 20
+            slot: footer
+        }
+        appearance {
+            template: @/blank-with-attributes
+        }
+        security {
+            authorizationScheme: @review
+        }
+    )
+)

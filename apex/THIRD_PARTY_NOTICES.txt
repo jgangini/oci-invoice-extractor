@@ -1,4 +1,4 @@
-Lucide Eye, Download, Heart, Pencil Line, Save, Settings, and Trash icons exported by Vector Foundry.
+Lucide Arrow Up, Chevron Down, Download, Eye, Heart, Maximize, Menu, Messages Square, Minimize, Panel Left, Pencil Line, Plus, Refresh CW, Save, Settings, and Trash icons exported by Vector Foundry.
 Source revision: lucide-icons/lucide@1ef60af944de207e0d5176905a0759ba12e6ee8d
 
 ISC License

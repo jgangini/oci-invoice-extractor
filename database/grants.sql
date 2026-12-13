@@ -2,6 +2,10 @@ grant execute on inv_ingest to inv_fn
 /
 grant execute on inv_ui to inv_apex
 /
+grant execute on inv_query to inv_apex
+/
+grant execute on inv_dashboards to inv_apex
+/
 
 grant select on inv_v_batches to inv_apex
 /

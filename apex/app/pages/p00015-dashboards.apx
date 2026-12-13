@@ -1,0 +1,496 @@
+page 15 (
+    name: Dashboards
+    alias: DASHBOARDS
+    title: Dashboards
+    appearance {
+        pageTemplate: @/standard
+    }
+    security {
+        authorizationScheme: @review
+        pageAccessProtection: argumentsMustHaveChecksum
+    }
+    region dashboards (
+        name: Dashboards
+        type: staticContent
+        source {
+            htmlCode:
+            ```html
+            <style>
+              .t-Body-main:has(.t-Body-contentInner [data-dashboard-page]) {
+                container-type: inline-size;
+                padding-block-end: 0;
+              }
+              .t-Body-contentInner:has([data-dashboard-page]) { padding-block-end: 0; }
+              .t-Region:has(.t-Region-body > [data-dashboard-page]), .inv-dashboard-page[data-dashboard-page] {
+                --inv-dashboard-inset: 1rem;
+              }
+              .t-Region:has(.t-Region-body > [data-dashboard-page]) {
+                margin-block-end: 0;
+                border: 1px solid var(--inv-neutral-border);
+                border-block-end-width: 0;
+                border-radius: .75rem .75rem 0 0;
+                box-shadow: none;
+              }
+              .t-Region:has(.t-Region-body > [data-dashboard-page]) > .t-Region-header {
+                background: transparent;
+                border-block-end: 1px solid var(--inv-neutral-border);
+                flex-wrap: wrap;
+              }
+              .t-Region:has(.t-Region-body > [data-dashboard-page]) > .t-Region-header > .t-Region-headerItems--title {
+                padding-inline-start: var(--inv-dashboard-inset);
+              }
+              .t-Region-body:has(> [data-dashboard-page]) { padding: 0; }
+              .inv-dashboard-page[data-dashboard-page] {
+                display: flex;
+                flex-direction: column;
+                box-sizing: border-box;
+                min-inline-size: 0;
+                block-size: max(0px, var(--inv-dashboard-height, calc(100dvh - 12rem)));
+                gap: 0;
+                padding: 0;
+              }
+              .inv-dashboard-toolbar { justify-content: end; margin-inline-start: auto; }
+              .inv-dashboard-panel.inv-scroll-frame { position: relative; flex: 1; min-block-size: 0; padding: var(--inv-dashboard-inset); overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain; container-type: inline-size; border: 0; background: transparent; }
+              .inv-dashboard-tab-nav {
+                --inv-dashboard-tab-clearance: calc(4rem + env(safe-area-inset-right));
+                --inv-dashboard-tab-list-padding: var(--inv-dashboard-tab-clearance);
+                display: flex;
+                flex: none;
+                align-items: center;
+                box-sizing: border-box;
+                min-inline-size: 0;
+                border-block-start: 1px solid var(--stage-border);
+                background: var(--stage-surface);
+                /* Cover the fractional pixel left by viewport fitting. */
+                margin-block-end: -1px;
+              }
+              .t-Body-main .t-Body-contentInner .inv-dashboard-tab-nav {
+                inline-size: 100cqi;
+                margin-inline: calc((100% - 100cqi) / 2);
+              }
+              .inv-dashboard-tab-nav:has(> button:not([hidden])) {
+                --inv-dashboard-tab-list-padding: .125rem;
+                padding-inline-end: var(--inv-dashboard-tab-clearance);
+              }
+              .inv-dashboard-tab-nav[hidden], .inv-dashboard-tab-nav > button[hidden] { display: none; }
+              .inv-dashboard-tabs {
+                display: flex;
+                flex: 1;
+                min-inline-size: 0;
+                padding-inline-end: var(--inv-dashboard-tab-list-padding);
+                overflow-x: auto;
+                scrollbar-width: none;
+              }
+              .inv-dashboard-tabs::-webkit-scrollbar { display: none; }
+              .inv-dashboard-tabs > button {
+                flex: none;
+                max-inline-size: min(15rem, 70vw);
+                padding: .5rem .875rem;
+                border: 1px solid transparent;
+                border-radius: 0;
+                background: transparent;
+                color: var(--stage-muted);
+                font: inherit;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                cursor: pointer;
+              }
+              .inv-dashboard-tabs > button:hover { background: var(--stage-bg); }
+              .inv-dashboard-tabs > button + button { border-inline-start-color: #cbc5bf; }
+              .inv-dashboard-tabs > button[aria-selected="true"] {
+                --inv-control-focus: #fff;
+                background: var(--inv-oracle-red);
+                color: #fff;
+              }
+              .inv-dashboard-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); grid-auto-rows: minmax(8rem, auto); }
+              /* Overlay and opacity reveal adapted from the transitions.dev skeleton recipe. */
+              .inv-dashboard-skeleton {
+                position: absolute;
+                inset: var(--inv-dashboard-inset);
+                z-index: 1;
+                align-content: start;
+                overflow: hidden;
+                pointer-events: none;
+                opacity: 0;
+                visibility: hidden;
+                transition: opacity 180ms var(--ease-smooth-out), visibility 0s linear 180ms;
+              }
+              .inv-dashboard-panel[data-show-skeleton] > .inv-dashboard-skeleton { opacity: 1; visibility: visible; transition: none; }
+              .inv-dashboard-placeholder {
+                display: grid;
+                grid-template-rows: .75rem minmax(0, 1fr);
+                gap: 1rem;
+                min-block-size: clamp(10rem, 36cqi, 16rem);
+                padding: 1rem;
+                border: 1px solid var(--stage-border);
+                border-radius: .625rem;
+                background: var(--stage-surface);
+              }
+              .inv-dashboard-placeholder::before, .inv-dashboard-placeholder::after {
+                content: "";
+                border-radius: .375rem;
+                background: var(--stage-bg);
+              }
+              .inv-dashboard-placeholder::before { inline-size: 45%; }
+              @media (prefers-reduced-motion: no-preference) {
+                [data-show-skeleton] .inv-dashboard-placeholder { animation: inv-dashboard-pulse 900ms ease-in-out 1; }
+                @keyframes inv-dashboard-pulse { 50% { opacity: .65; } }
+              }
+              @media (prefers-reduced-motion: reduce) {
+                .inv-dashboard-skeleton { transition: none; }
+              }
+              .inv-dashboard-tile { min-inline-size: 0; display: grid; grid-template: auto 1fr / minmax(0, 1fr); align-items: start; gap: .5rem; padding: 1rem;
+                border: 1px solid var(--stage-border); border-radius: .625rem; background: var(--stage-surface); container-type: inline-size; }
+              @container (min-width: 45rem) {
+                .inv-dashboard-tile[data-columns="2"] { grid-column: span 2; }
+              }
+              .inv-dashboard-tile[data-rows="2"] { grid-row: span 2; --inv-tile-rows: 2; }
+              .inv-dashboard-tile > header {
+                position: relative; display: flex; align-items: center; gap: .5rem; min-block-size: 2.5rem;
+              }
+              .inv-dashboard-tile > header h3 {
+                flex: 1; min-inline-size: 0;
+              }
+              .inv-dashboard-tile h3 .inv-dashboard-title-button { max-inline-size: 100%; }
+              .inv-dashboard-menu { flex: none; --inv-query-motion-ease: var(--ease-smooth-out); }
+              .inv-dashboard-tile h3, .inv-dashboard-tile p { margin: 0; }
+              .inv-dashboard-tile > time { justify-self: start; align-self: end; color: var(--stage-muted); font-size: .8rem; }
+              .inv-dashboard-tile-body {
+                --inv-tile-min-height: 11rem;
+                display: grid;
+                grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+                min-block-size: calc(var(--inv-tile-rows, 1) * var(--inv-tile-min-height));
+                align-self: stretch;
+                container-type: size;
+              }
+              .inv-dashboard-tile-body:has(> figure:not([hidden])) { --inv-tile-min-height: clamp(15rem, 45cqi, 20rem); }
+              .inv-dashboard-tile-body > .inv-query-chart { min-block-size: 0; max-block-size: none; }
+              .inv-dashboard-tile-body > .inv-query-results { align-self: start; }
+              .inv-dashboard-tile .inv-query-chart { padding-block: .5rem; }
+              .inv-dashboard-tile .inv-query-chart[data-view="pie"]:not([hidden]) {
+                display: grid; grid-template-rows: minmax(0, 1fr) auto; align-content: center; gap: .75rem;
+              }
+              .inv-dashboard-tile .inv-query-pie-wrap {
+                display: grid; place-items: center; inline-size: auto; margin: 0; container-type: size;
+              }
+              .inv-dashboard-tile .inv-query-pie { inline-size: min(100cqi, 100cqb); }
+              .inv-dashboard-tile .inv-query-chart li > span { overflow-wrap: anywhere; }
+              .inv-dashboard-tile .inv-query-chart[data-view="horizontal"]:not([hidden]) {
+                display: grid; align-content: safe center;
+              }
+              .inv-dashboard-tile .inv-query-chart[data-view="horizontal"] ul { gap: .875rem; }
+              .inv-dashboard-tile .inv-query-chart[data-view="horizontal"] .inv-query-bar { block-size: 1rem; background: var(--stage-bg); }
+              .inv-dashboard-tile .inv-query-chart[data-view="bar"]:not([hidden]) {
+                display: grid;
+                position: relative;
+                padding-block-start: 2.5rem;
+                grid-template-columns: auto minmax(min-content, 1fr);
+                grid-template-rows: minmax(7rem, 1fr) auto;
+                row-gap: .375rem;
+              }
+              .inv-query-bar-axis {
+                display: flex;
+                flex-direction: column;
+                justify-content: space-between;
+                grid-area: 1 / 1;
+                padding-inline-end: .5rem;
+                border-inline-end: 1px solid var(--stage-muted);
+                color: var(--stage-muted);
+                font-size: .8rem;
+                font-variant-numeric: tabular-nums;
+                line-height: 0;
+                text-align: end;
+              }
+              .inv-dashboard-tile .inv-query-chart[data-view="bar"] ul {
+                position: relative;
+                grid-area: 1 / 2 / -1;
+                grid-template-rows: subgrid;
+                grid-auto-columns: minmax(4.25rem, 1fr);
+                grid-auto-flow: column;
+                gap: normal .5rem;
+              }
+              .inv-dashboard-tile .inv-query-chart[data-view="bar"] ul::before {
+                content: "";
+                position: absolute;
+                grid-row: 1 / 2;
+                inset: auto 0 0;
+                border-block-start: 1px solid var(--stage-muted);
+              }
+              .inv-dashboard-tile .inv-query-chart[data-view="bar"] li {
+                grid-row: 1 / -1;
+                grid-template-columns: minmax(0, 1fr);
+                grid-template-rows: subgrid;
+                justify-items: center;
+                align-items: start;
+                gap: normal;
+                text-align: center;
+              }
+              .inv-dashboard-tile .inv-query-chart[data-view="bar"] li > span { grid-row: 2; }
+              .inv-dashboard-tile .inv-query-chart[data-view="bar"] .inv-query-bar {
+                grid-row: 1;
+                display: flex;
+                align-items: end;
+                inline-size: min(65%, 14cqi);
+                block-size: 100%;
+                background: transparent;
+              }
+              .inv-dashboard-tile .inv-query-chart[data-view="bar"] .inv-query-bar span { inline-size: 100%; cursor: help; }
+              .inv-dashboard-total {
+                display: grid;
+                place-items: center;
+                padding: 1rem;
+                border: 1px solid var(--stage-border);
+                border-radius: .375rem;
+                background: var(--stage-bg);
+                color: var(--stage-fg);
+              }
+              .inv-dashboard-total .inv-query-total { font-size: clamp(2.5rem, min(15cqi, 38cqb), 9rem); line-height: 1; font-variant-numeric: tabular-nums; }
+              .inv-dashboard-title-button {
+                display: flex; align-items: center; gap: .4rem; min-inline-size: 0; max-inline-size: min(45vw, 36rem);
+                padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer;
+              }
+              .inv-dashboard-title-button:disabled { cursor: default; }
+              .inv-dashboard-title-button svg { flex: none; }
+              .inv-dashboard-title-button:disabled svg { display: none; }
+              :is(.inv-dashboard-title-button, .inv-dashboard-tabs > button) > span {
+                display: block; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+              }
+              @media (hover: hover) and (pointer: fine) {
+                .inv-dashboard-title-button:not(:hover, :focus-visible) svg { opacity: 0; }
+              }
+              [data-board-rename-dialog] .inv-inset-label:focus-within { outline: 2px solid var(--inv-control-focus) !important; outline-offset: 2px; }
+              [data-board-rename-dialog] .inv-inset-label:focus-within > span { text-decoration: none; }
+              .inv-dashboard-page > .inv-query-aux-dialog > .inv-query-result-actions {
+                justify-content: flex-end;
+              }
+              [data-board-delete-open] { margin-inline-end: auto; }
+              [data-board-delete-open][hidden] { display: none; }
+              .inv-query-aux-dialog.inv-dashboard-progress { inline-size: min(42rem, calc(100vw - 2rem)); }
+              .inv-dashboard-progress > header { gap: .5rem; }
+              .inv-dashboard-refresh-tag {
+                margin-inline-start: auto; padding: .25rem .625rem; border-radius: 1rem;
+                background: var(--inv-neutral-wash); color: var(--inv-neutral-ink); font-size: .875rem;
+              }
+              .inv-dashboard-progress-summary {
+                display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; margin-block: .75rem .125rem;
+              }
+              .inv-dashboard-progress-summary p { margin: 0; overflow-wrap: anywhere; }
+              [data-board-refresh-percent] { margin-inline-start: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+              .inv-dashboard-progress progress { display: block; inline-size: 100%; accent-color: var(--inv-oracle-red); }
+              .inv-dashboard-refresh-table { max-block-size: min(40dvh, 16rem); margin-block-start: .75rem; }
+              .inv-dashboard-refresh-table table { inline-size: 100%; border-spacing: 0; }
+              .inv-dashboard-refresh-table :is(th, td) {
+                padding: .5rem .75rem; border-block-end: 1px solid var(--inv-neutral-border);
+                text-align: start; vertical-align: middle;
+              }
+              .inv-dashboard-refresh-table thead th { position: sticky; inset-block-start: 0; background: var(--inv-neutral-wash); }
+              .inv-dashboard-refresh-table tbody th { font-weight: normal; overflow-wrap: anywhere; }
+              .inv-dashboard-refresh-table tbody tr:last-child > * { border-block-end: 0; }
+              .inv-dashboard-refresh-table :is(th, td):not(:first-child) { white-space: nowrap; }
+              .inv-dashboard-refresh-table :is(th, td):last-child { text-align: end; font-variant-numeric: tabular-nums; }
+              .inv-dashboard-panel > .inv-dashboard-grid {
+                --inv-dashboard-columns: 1;
+                --inv-dashboard-resize-duration: 300ms;
+                grid-template-columns: repeat(var(--inv-dashboard-columns), minmax(0, 1fr));
+              }
+              @container (min-width: 45rem) {
+                .inv-dashboard-panel > .inv-dashboard-grid { --inv-dashboard-columns: 2; }
+              }
+              @container (min-width: 67rem) {
+                .inv-dashboard-panel > .inv-dashboard-grid { --inv-dashboard-columns: 3; }
+              }
+              :is(.inv-dashboard-toolbar, .inv-dashboard-card-controls) { --inv-dashboard-button-size: 2.5rem; }
+              .inv-dashboard-toolbar .t-Button, .inv-dashboard-card-controls .t-Button--noLabel {
+                display: inline-grid;
+                place-items: center;
+                box-sizing: border-box;
+                block-size: var(--inv-dashboard-button-size);
+                min-block-size: 0;
+              }
+              :is(.inv-dashboard-toolbar, .inv-dashboard-card-controls) .t-Button--noLabel {
+                inline-size: var(--inv-dashboard-button-size);
+                min-inline-size: 0;
+                padding: 0;
+              }
+              .inv-dashboard-tab-nav > .t-Button {
+                display: inline-grid; place-items: center; box-sizing: border-box;
+                flex: 0 0 2.5rem; inline-size: 2.5rem; block-size: 2.5rem; min-inline-size: 0; min-block-size: 0; padding: 0;
+              }
+              .inv-dashboard-tab-nav > .t-Button[aria-disabled="true"] { opacity: .45; cursor: default; }
+              :is([data-board-tabs-next]:dir(ltr), [data-board-tabs-previous]:dir(rtl)) svg { rotate: -90deg; }
+              :is([data-board-tabs-previous]:dir(ltr), [data-board-tabs-next]:dir(rtl)) svg { rotate: 90deg; }
+              .inv-dashboard-card-controls { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; }
+              .inv-dashboard-card-controls > .t-Button { flex: none; }
+              .inv-dashboard-card-controls .inv-query-view { block-size: var(--inv-dashboard-button-size); min-block-size: 0; min-inline-size: 0; max-inline-size: 45vw; }
+              .inv-dashboard-move { cursor: grab; touch-action: none; }
+              .inv-dashboard-move:active { cursor: grabbing; }
+              @media (hover: hover) and (pointer: fine) {
+                .inv-dashboard-tile:not(:hover, :focus-within, :has(.inv-dashboard-menu[open])) .inv-dashboard-card-controls {
+                  position: absolute; inset-inline-end: 0; opacity: 0; pointer-events: none;
+                }
+              }
+              .inv-dashboard-tile.is-moving { opacity: .55; }
+              .inv-dashboard-tile[data-drop] { outline: 2px dashed var(--inv-oracle-red); outline-offset: -2px; }
+              .inv-dashboard-drop-guide {
+                z-index: 1;
+                border: 1px dashed var(--stage-border);
+                border-radius: .625rem;
+                background: var(--stage-bg);
+              }
+              .inv-dashboard-drop-guide[data-drop] { border: 2px dashed var(--inv-oracle-red); }
+              .inv-dashboard-drag-label {
+                position: fixed; inset: 0 auto auto 0; z-index: 1000;
+                max-inline-size: min(18rem, 60vw); padding: .5rem .75rem;
+                border: 1px solid var(--inv-neutral-border); border-radius: .375rem;
+                background: var(--stage-surface); color: var(--stage-fg); box-shadow: 0 4px 12px #0002;
+                overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
+              }
+            </style>
+            <div class="inv-dashboard-page" data-dashboard-page>
+              <template data-board-title-template>
+                <button type="button" class="inv-dashboard-title-button" aria-haspopup="dialog" disabled>
+                  <span>Dashboards</span>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                    <path d="M13 21h8" />
+                    <path d="m15 5 4 4" />
+                    <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+                  </svg>
+                </button>
+              </template>
+              <div class="inv-dashboard-toolbar" data-board-toolbar>
+                <button type="button" class="t-Button t-Button--icon t-Button--noLabel" data-board-refresh aria-label="Refresh dashboard" aria-haspopup="dialog" title="Refresh dashboard" disabled>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                    <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+                    <path d="M21 3v5h-5" />
+                    <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+                    <path d="M8 16H3v5" />
+                  </svg>
+                </button>
+                <button type="button" class="t-Button t-Button--hot t-Button--icon t-Button--noLabel" data-board-create aria-label="New dashboard" aria-haspopup="dialog" title="New dashboard">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                    <path d="M5 12h14" />
+                    <path d="M12 5v14" />
+                  </svg>
+                </button>
+                <button type="button" class="t-Button t-Button--hot" data-board-save disabled>Save</button>
+              </div>
+              <div class="inv-dashboard-panel inv-scroll-frame" id="inv-dashboard-panel" role="tabpanel" tabindex="0" aria-label="Dashboard">
+                <p role="status" data-board-status></p>
+                <span class="u-VisuallyHidden" role="status" data-board-announcement></span>
+                <div class="inv-dashboard-grid" data-board-tiles></div>
+                <div class="inv-dashboard-grid inv-dashboard-skeleton" aria-hidden="true">
+                  <span class="inv-dashboard-placeholder"></span>
+                  <span class="inv-dashboard-placeholder"></span>
+                  <span class="inv-dashboard-placeholder"></span>
+                  <span class="inv-dashboard-placeholder"></span>
+                  <span class="inv-dashboard-placeholder"></span>
+                  <span class="inv-dashboard-placeholder"></span>
+                </div>
+              </div>
+              <div class="inv-dashboard-tab-nav" data-board-tab-nav hidden>
+                <button type="button" class="t-Button t-Button--icon t-Button--noLabel" data-board-tabs-previous aria-label="Scroll to earlier dashboards" aria-controls="inv-dashboard-tabs" hidden>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6" /></svg>
+                </button>
+                <div class="inv-dashboard-tabs" id="inv-dashboard-tabs" role="tablist" aria-label="Dashboards" data-board-tabs></div>
+                <button type="button" class="t-Button t-Button--icon t-Button--noLabel" data-board-tabs-next aria-label="Scroll to later dashboards" aria-controls="inv-dashboard-tabs" hidden>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6" /></svg>
+                </button>
+              </div>
+              <dialog class="inv-query-aux-dialog" aria-labelledby="inv-dashboard-refresh-title" aria-describedby="inv-dashboard-refresh-description" data-board-refresh-confirm>
+                <header><h2 id="inv-dashboard-refresh-title">Refresh dashboard?</h2></header>
+                <p id="inv-dashboard-refresh-description">Run all visualizations again and save the latest results.</p>
+                <div class="inv-query-result-actions">
+                  <button type="button" class="t-Button" autofocus data-board-refresh-cancel>Cancel</button>
+                  <button type="button" class="t-Button t-Button--hot" data-board-refresh-start>Refresh</button>
+                </div>
+              </dialog>
+              <dialog class="inv-query-aux-dialog inv-dashboard-progress" aria-labelledby="inv-dashboard-progress-title" data-board-refresh-progress>
+                <header>
+                  <h2 id="inv-dashboard-progress-title" tabindex="-1" autofocus>Dashboard refresh</h2>
+                  <span class="inv-dashboard-refresh-tag" data-board-refresh-finished hidden>Finished</span>
+                  <button type="button" class="t-Button t-Button--icon t-Button--noLabel inv-query-header-button" data-board-progress-close aria-label="Close" title="Close" disabled>
+                    <span class="fa fa-times" aria-hidden="true"></span>
+                  </button>
+                </header>
+                <div class="inv-dashboard-progress-summary">
+                  <p role="status" data-board-refresh-status></p>
+                  <span data-board-refresh-percent aria-hidden="true">0%</span>
+                </div>
+                <progress value="0" aria-label="Visualizations processed"></progress>
+                <div class="inv-dashboard-refresh-table inv-scroll-frame" role="region" aria-label="Visualization refresh results" tabindex="0">
+                  <table>
+                    <thead><tr><th scope="col">Visualization</th><th scope="col">Status</th><th scope="col">Time</th></tr></thead>
+                    <tbody data-board-refresh-items></tbody>
+                  </table>
+                </div>
+              </dialog>
+              <template data-board-menu-icon>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                  <path d="M4 5h16" />
+                  <path d="M4 12h16" />
+                  <path d="M4 19h16" />
+                </svg>
+              </template>
+              <template data-board-move-icon>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+                  <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+                  <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+                  <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+                </svg>
+              </template>
+              <span id="inv-dashboard-move-help" class="u-VisuallyHidden">Drag to reorder, or use the arrow keys when focused.</span>
+              <dialog class="inv-query-aux-dialog inv-query-motion-dialog" aria-labelledby="inv-dashboard-layout-title" data-board-layout-dialog>
+                <header><h2 id="inv-dashboard-layout-title">Resize visualization</h2></header>
+                <label class="inv-inset-label"><span>Width</span><select data-board-layout-columns autofocus>
+                  <option value="1">1 column</option><option value="2">2 columns</option>
+                </select></label>
+                <label class="inv-inset-label"><span>Height</span><select data-board-layout-rows>
+                  <option value="1">1 row</option><option value="2">2 rows</option>
+                </select></label>
+                <div class="inv-query-result-actions">
+                  <button type="button" class="t-Button" data-board-layout-cancel>Cancel</button>
+                  <button type="button" class="t-Button t-Button--hot" data-board-layout-submit>Save</button>
+                </div>
+                <p role="status"></p>
+              </dialog>
+              <dialog class="inv-query-aux-dialog" aria-labelledby="inv-dashboard-remove-title" aria-describedby="inv-dashboard-remove-description" data-board-remove-dialog>
+                <header><h2 id="inv-dashboard-remove-title">Delete visualization?</h2></header>
+                <p id="inv-dashboard-remove-description"></p>
+                <div class="inv-query-result-actions">
+                  <button type="button" class="t-Button" autofocus data-board-remove-cancel>Cancel</button>
+                  <button type="button" class="t-Button t-Button--hot" data-board-remove-confirm>Delete</button>
+                </div>
+              </dialog>
+              <dialog class="inv-query-aux-dialog" aria-labelledby="inv-dashboard-rename-title" data-board-rename-dialog>
+                <header><h2 id="inv-dashboard-rename-title">Rename dashboard</h2></header>
+                <label class="inv-inset-label"><span>Dashboard name</span><input required maxlength="100" autofocus></label>
+                <div class="inv-query-result-actions">
+                  <button type="button" class="t-Button" aria-haspopup="dialog" data-board-delete-open hidden>Delete</button>
+                  <button type="button" class="t-Button" data-board-rename-cancel>Cancel</button>
+                  <button type="button" class="t-Button t-Button--hot" data-board-rename-submit>Rename</button>
+                </div>
+                <p role="status"></p>
+              </dialog>
+              <dialog class="inv-query-aux-dialog" aria-labelledby="inv-dashboard-delete-title" aria-describedby="inv-dashboard-delete-description" data-board-delete-dialog>
+                <header><h2 id="inv-dashboard-delete-title">Delete dashboard?</h2></header>
+                <p id="inv-dashboard-delete-description"></p>
+                <div class="inv-query-result-actions">
+                  <button type="button" class="t-Button" autofocus data-board-delete-cancel>Cancel</button>
+                  <button type="button" class="t-Button t-Button--hot" data-board-delete-confirm>Delete</button>
+                </div>
+                <p role="status"></p>
+              </dialog>
+            </div>
+            ```
+        }
+        layout {
+            sequence: 10
+            slot: body
+        }
+        appearance {
+            template: @/standard
+        }
+    )
+)

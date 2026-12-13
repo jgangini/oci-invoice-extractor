@@ -102,6 +102,22 @@ moved {
   to   = oci_identity_policy.source_objects[0]
 }
 
+resource "oci_identity_policy" "query_agent" {
+  count          = local.create_iam_policies && var.query_agent_profile == "prepare" ? 1 : 0
+  provider       = oci.identity
+  compartment_id = var.compartment_ocid
+  name           = "${local.name}-query-agent"
+  description    = "Allow the deployment database to use Grok 4.7 for Select AI."
+  statements = [
+    join(" ", [
+      "Allow any-user to use generative-ai-chat in compartment id ${var.compartment_ocid} where all {",
+      "request.principal.type='autonomousdatabase', request.principal.id='${local.database_id}',",
+      "target.model.id='xai.grok-4.7'",
+      "}",
+    ]),
+  ]
+}
+
 resource "oci_identity_policy" "source_objects" {
   count          = local.create_iam_policies ? 1 : 0
   provider       = oci.identity

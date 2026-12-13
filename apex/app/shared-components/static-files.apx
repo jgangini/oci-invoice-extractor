@@ -38,3 +38,7 @@ file "icons/app-icon-512.png" (
     charSet: utf-8
 )
 
+file "invoice-assistant.js" (
+    mimeType: application/javascript
+    charSet: utf-8
+)

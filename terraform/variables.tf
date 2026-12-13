@@ -148,3 +148,14 @@ variable "source_prefix" {
     error_message = "Supply a relative folder of letters, digits, underscores or hyphens ending in /."
   }
 }
+
+variable "query_agent_profile" {
+  description = "Whether Deploy Studio prepares the optional Select AI query profile."
+  type        = string
+  default     = "skip"
+
+  validation {
+    condition     = contains(["skip", "prepare"], var.query_agent_profile)
+    error_message = "Choose skip or prepare for the Select AI profile."
+  }
+}

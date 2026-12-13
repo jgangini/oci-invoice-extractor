@@ -110,6 +110,21 @@ list navigation-menu (
         }
     )
 
+    entry dashboards (
+        label: Dashboards
+        layout {
+            sequence: 50
+        }
+        link {
+            target: {
+                page: 15
+            }
+        }
+        security {
+            authorizationScheme: @review
+        }
+    )
+
     entry settings (
         label: Settings
         icon {
@@ -128,5 +143,36 @@ list navigation-menu (
         }
     )
 
-)
+    entry extraction-settings (
+        label: Extraction
+        layout {
+            sequence: 70
+            parentEntry: @settings
+        }
+        link {
+            target: {
+                page: 10
+            }
+        }
+        security {
+            authorizationScheme: @admin
+        }
+    )
 
+    entry query-settings (
+        label: AI Assistant
+        layout {
+            sequence: 80
+            parentEntry: @settings
+        }
+        link {
+            target: {
+                page: 12
+            }
+        }
+        security {
+            authorizationScheme: @admin
+        }
+    )
+
+)

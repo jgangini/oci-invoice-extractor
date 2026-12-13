@@ -1,0 +1,532 @@
+appProcess ask_agent (
+    name: ASK_QUERY_AGENT
+    type: executeCode
+    execution {
+        point: ajaxCallback
+        sequence: 10
+    }
+    source {
+        location: localDatabase
+        language: plsql
+        plsqlCode:
+        ```plsql
+        declare
+          collection_ constant varchar2(30) := 'INV_QUERY_TRANSCRIPT';
+          actor_ constant varchar2(255) := upper(sys_context('APEX$SESSION','APP_USER'));
+          question_ varchar2(32767) := apex_application.g_x01;
+          conversation_ varchar2(32767) := apex_application.g_x02;
+          epoch_ varchar2(4000);
+          thread_type_ varchar2(20);
+          permission_ varchar2(6);
+          result_ clob;
+          turn_id_ varchar2(32);
+          open_new_ boolean;
+          function legacy_epoch return varchar2 is
+            current_epoch_ varchar2(4000);
+          begin
+            select coalesce(max(c002) keep (dense_rank last order by seq_id),actor_||':initial')
+              into current_epoch_
+              from apex_collections
+             where collection_name=collection_ and c001=actor_ and c003 is null and c006 is null;
+            return current_epoch_;
+          end;
+          function conversation_exists return boolean is
+            found_ number;
+          begin
+            if conversation_='legacy' then
+              if legacy_epoch()<>epoch_ then return false; end if;
+              select count(*) into found_ from apex_collections
+               where collection_name=collection_ and c001=actor_ and c002=epoch_
+                 and c003 is not null and c004=permission_ and c006 is null;
+            else
+              select count(*) into found_ from apex_collections
+               where collection_name=collection_ and c001=actor_ and c002=conversation_
+                 and c003 is null and c004=permission_ and c006='THREAD';
+            end if;
+            return found_>0;
+          end;
+        begin
+          inv_data.inv_ui.require_permission('REVIEW');
+          permission_ := case when inv_data.inv_ui.permitted('ADMIN')=1 then 'ADMIN' else 'REVIEW' end;
+          if conversation_ is null then
+            select max(case when c006 is null then 'legacy' else c002 end) keep (dense_rank last order by seq_id)
+              into conversation_ from apex_collections t
+             where collection_name=collection_ and c001=actor_ and c004=permission_
+               and ((c006='THREAD' and exists (select 1 from apex_collections h
+                       where h.collection_name=collection_ and h.c001=actor_ and h.c002=t.c002
+                         and h.c003 is null and h.c004=permission_ and h.c006='THREAD'))
+                    or (c006 is null and c003 is not null and c002=
+                 (select coalesce(max(c002) keep (dense_rank last order by seq_id),actor_||':initial')
+                    from apex_collections where collection_name=collection_ and c001=actor_
+                     and c003 is null and c006 is null)));
+          end if;
+          open_new_ := conversation_ is null;
+          if open_new_ then conversation_ := rawtohex(sys_guid()); end if;
+          if conversation_<>'legacy' and not regexp_like(conversation_,'^[0-9A-F]{32}$','c') then
+            sys.htp.prn('{"status":"stale"}');
+            return;
+          end if;
+          if conversation_='legacy' then
+            epoch_ := legacy_epoch();
+          else
+            epoch_ := conversation_;
+            thread_type_ := 'THREAD';
+          end if;
+          if not open_new_ and not conversation_exists() then
+            sys.htp.prn('{"status":"stale"}');
+            return;
+          end if;
+          result_ := inv_data.inv_query.ask(question_,conversation_);
+          if (not open_new_ and not conversation_exists()) or
+             permission_<>(case when inv_data.inv_ui.permitted('ADMIN')=1 then 'ADMIN' else 'REVIEW' end) then
+            result_ := to_clob('{"status":"stale"}');
+          elsif json_value(result_,'$.status') in ('ok','unclear') then
+            if not apex_collection.collection_exists(collection_) then
+              begin
+                apex_collection.create_collection(collection_);
+              exception when others then
+                if not apex_collection.collection_exists(collection_) then raise; end if;
+              end;
+            end if;
+            if open_new_ then
+              apex_collection.add_member(p_collection_name=>collection_,p_c001=>actor_,
+                p_c002=>epoch_,p_c004=>permission_,p_c006=>thread_type_);
+            end if;
+            if json_value(result_,'$.status')='ok' then
+              turn_id_ := rawtohex(sys_guid());
+            end if;
+            select json_mergepatch(result_,json_object('turnId' value turn_id_,
+                     'conversationId' value conversation_ absent on null) returning clob)
+              into result_ from dual;
+            -- A removed thread cannot regain activity from a request finishing later.
+            apex_collection.add_member(p_collection_name=>collection_,p_c001=>actor_,
+              p_c002=>epoch_,p_c003=>question_,p_c004=>permission_,p_c005=>turn_id_,
+              p_c006=>thread_type_,p_clob001=>result_);
+            if not conversation_exists() then
+              result_ := to_clob('{"status":"stale"}');
+            end if;
+          end if;
+          if json_value(result_,'$.status')='stale' then
+            rollback;
+          else
+            commit;
+          end if;
+          apex_util.prn(result_,p_escape=>false);
+        exception when others then
+          rollback;
+          if sqlcode=-20057 then
+            apex_json.open_object;
+            apex_json.write('status','too_long');
+            apex_json.write('maxQuestionChars',inv_data.inv_query.max_question_chars());
+            apex_json.close_object;
+          else
+            raise;
+          end if;
+        end;
+        ```
+    }
+    security {
+        authorizationScheme: @review
+    }
+)
+
+appProcess clear_memory (
+    name: CLEAR_QUERY_MEMORY
+    type: executeCode
+    execution {
+        point: ajaxCallback
+        sequence: 20
+    }
+    source {
+        location: localDatabase
+        language: plsql
+        plsqlCode:
+        ```plsql
+        declare
+          collection_ constant varchar2(30) := 'INV_QUERY_TRANSCRIPT';
+          actor_ constant varchar2(255) := upper(sys_context('APEX$SESSION','APP_USER'));
+          epoch_ varchar2(4000) := actor_||':'||rawtohex(sys_guid());
+        begin
+          inv_data.inv_query.clear_memory();
+          if not apex_collection.collection_exists(collection_) then
+            begin
+              apex_collection.create_collection(collection_);
+            exception when others then
+              if not apex_collection.collection_exists(collection_) then raise; end if;
+            end;
+          end if;
+          apex_collection.add_member(p_collection_name=>collection_,p_c001=>actor_,p_c002=>epoch_);
+          for old_ in (
+            select distinct c002 from apex_collections
+             where collection_name=collection_ and c001=actor_ and c002<>epoch_ and c006 is null
+          ) loop
+            apex_collection.delete_members(p_collection_name=>collection_,p_attr_number=>2,p_attr_value=>old_.c002);
+          end loop;
+          commit;
+          sys.htp.prn('{"cleared":true}');
+        exception when others then
+          rollback;
+          raise;
+        end;
+        ```
+    }
+    security {
+        authorizationScheme: @review
+    }
+)
+
+appProcess restore_conversation (
+    name: RESTORE_QUERY_CONVERSATION
+    type: executeCode
+    execution {
+        point: ajaxCallback
+        sequence: 30
+    }
+    source {
+        location: localDatabase
+        language: plsql
+        plsqlCode:
+        ```plsql
+        declare
+          collection_ constant varchar2(30) := 'INV_QUERY_TRANSCRIPT';
+          actor_ constant varchar2(255) := upper(sys_context('APEX$SESSION','APP_USER'));
+          requested_ varchar2(32767) := apex_application.g_x01;
+          permission_ varchar2(6);
+          result_ clob;
+          max_question_chars_ number;
+        begin
+          inv_data.inv_ui.require_permission('REVIEW');
+          permission_ := case when inv_data.inv_ui.permitted('ADMIN')=1 then 'ADMIN' else 'REVIEW' end;
+          max_question_chars_ := inv_data.inv_query.max_question_chars();
+          with members as (
+            select seq_id,c002,c003,c004,c006,c007,clob001 from apex_collections
+             where collection_name=collection_ and c001=actor_
+          ), legacy as (
+            select coalesce(max(c002) keep (dense_rank last order by seq_id),actor_||':initial') epoch
+              from members where c003 is null and c006 is null
+          ), conversations as (
+            select case when c006 is null then 'legacy' else c002 end id,c002 thread_key,max(seq_id) activity,
+                   coalesce(max(case when c003 is null then c007 end),substr(trim(regexp_replace(
+                     min(c003) keep (dense_rank first order by case when c003 is null then 1 else 0 end,seq_id),
+                     '[[:space:]]+',' ')),1,case when c006 is null then 80 else 20 end),'New conversation') title
+              from members
+             where c004=permission_
+               and (c006='THREAD' or (c006 is null and c003 is not null and c002=(select epoch from legacy)))
+             group by c002,c006
+            having c006 is null or count(case when c003 is null then 1 end)>0
+          ), selected as (
+            select id,thread_key from conversations
+             order by case when id=requested_ then 0 else 1 end,activity desc
+             fetch first 1 row only
+          ), latest_turns as (
+            select m.seq_id,m.c003,m.clob001
+              from members m join selected s on s.thread_key=m.c002
+             where m.c004=permission_ and m.c003 is not null
+             order by m.seq_id desc fetch first 20 rows only
+          )
+          select json_object('conversationId' value (select id from selected),
+                   'maxQuestionChars' value max_question_chars_,
+                   'conversations' value coalesce((select json_arrayagg(json_object('id' value id,'title' value title)
+                       order by activity desc returning clob) from conversations),to_clob('[]')) format json,
+                   'turns' value coalesce((select json_arrayagg(json_object('question' value c003,
+                       'result' value clob001 format json returning clob) order by seq_id returning clob)
+                       from latest_turns),to_clob('[]')) format json returning clob)
+            into result_ from dual;
+          apex_util.prn(result_,p_escape=>false);
+        end;
+        ```
+    }
+    security {
+        authorizationScheme: @review
+    }
+)
+
+appProcess manage_dashboards (
+    name: MANAGE_INV_DASHBOARDS
+    type: executeCode
+    execution {
+        point: ajaxCallback
+        sequence: 40
+    }
+    source {
+        location: localDatabase
+        language: plsql
+        plsqlCode:
+        ```plsql
+        declare
+          collection_ constant varchar2(30) := 'INV_QUERY_TRANSCRIPT';
+          actor_ constant varchar2(255) := upper(sys_context('APEX$SESSION','APP_USER'));
+          input_ varchar2(32767) := apex_application.g_x02;
+          pins_ constant varchar2(30) := 'INV_DASHBOARD_PENDING_PINS';
+          board_id_ number;
+          permission_ varchar2(6);
+          turn_ clob;
+          result_ clob;
+          message_ varchar2(512);
+          function numeric_id(p_value varchar2) return number is
+          begin
+            if p_value is null or not regexp_like(p_value,'^[0-9]{1,18}$','c') then
+              raise_application_error(-20048,'Invalid identifier.');
+            end if;
+            return to_number(p_value);
+          end;
+          function session_turn(p_turn_id varchar2,p_permission varchar2) return clob is
+            answer_ clob;
+          begin
+            select t.clob001 into answer_
+              from apex_collections t
+             where t.collection_name=collection_ and t.c001=actor_ and t.c004=p_permission
+               and t.c005=p_turn_id and t.c003 is not null
+               and ((t.c006='THREAD' and exists (select 1 from apex_collections h
+                       where h.collection_name=collection_ and h.c001=actor_ and h.c002=t.c002
+                         and h.c003 is null and h.c004=p_permission and h.c006='THREAD'))
+                    or (t.c006 is null and t.c002=(select coalesce(max(c002)
+                         keep (dense_rank last order by seq_id),actor_||':initial') from apex_collections
+                       where collection_name=collection_ and c001=actor_ and c003 is null and c006 is null)));
+            return answer_;
+          end;
+          function read_with_draft(p_board_id number,p_permission varchar2) return clob is
+            board_ clob := inv_data.inv_dashboards.read_dashboard(p_board_id);
+            pending_ clob;
+          begin
+            select coalesce(json_arrayagg(json_object('id' value c003,'turnId' value c004,'title' value c005,
+              'presentation' value c006,'result' value clob001 format json returning clob)
+              order by seq_id returning clob),to_clob('[]')) into pending_
+            from apex_collections where collection_name=pins_ and c001=actor_ and c002=p_permission and n001=p_board_id;
+            select json_mergepatch(board_,json_object('pendingPins' value pending_ format json returning clob) returning clob)
+              into board_ from dual;
+            return board_;
+          end;
+          procedure save_changes(p_board_id number,p_permission varchar2) is
+            type tile_ids is table of number index by varchar2(64);
+            new_tiles_ tile_ids;
+            change_ json_object_t;
+            key_ varchar2(32767);
+            saved_ clob;
+            reply_ clob;
+            pin_seq_ number;
+            function tile_id(p_key varchar2) return number is
+            begin
+              if p_key is not null and length(p_key)<=64 and new_tiles_.exists(p_key) then
+                return new_tiles_(p_key);
+              end if;
+              return numeric_id(p_key);
+            end;
+            function before_tile_id(p_key varchar2) return number is
+            begin
+              if p_key is not null then return tile_id(p_key); end if;
+              return null;
+            end;
+          begin
+            if apex_application.g_f01.count not between 1 and 100 then
+              raise_application_error(-20048,'Invalid dashboard changes.');
+            end if;
+            for i in 1..apex_application.g_f01.count loop
+              if lengthb(apex_application.g_f01(i))>2048 then
+                raise_application_error(-20048,'Invalid dashboard change.');
+              end if;
+              change_ := json_object_t.parse(apex_application.g_f01(i));
+              case change_.get_string('action')
+                when 'pin' then
+                  key_ := change_.get_string('clientId');
+                  if key_ is null or not regexp_like(key_,'^draft-[A-Za-z0-9_-]{1,56}$','c') or new_tiles_.exists(key_) then
+                    raise_application_error(-20048,'Invalid visualization identifier.');
+                  end if;
+                  pin_seq_ := null;
+                  if substr(key_,1,11)='draft-apex-' then
+                    select seq_id,clob001 into pin_seq_,reply_ from apex_collections
+                     where collection_name=pins_ and c001=actor_ and c002=p_permission and n001=p_board_id and c003=key_;
+                  else
+                    reply_ := session_turn(change_.get_string('turnId'),p_permission);
+                  end if;
+                  saved_ := inv_data.inv_dashboards.pin_tile(p_board_id,change_.get_string('title'),
+                    change_.get_string('presentation'),reply_,p_permission);
+                  new_tiles_(key_) := json_value(saved_,'$.id' returning number);
+                  if pin_seq_ is not null then apex_collection.delete_member(pins_,pin_seq_); end if;
+                when 'remove' then
+                  inv_data.inv_dashboards.remove_tile(p_board_id,tile_id(change_.get_string('tileId')));
+                when 'rename_tile' then
+                  inv_data.inv_dashboards.rename_tile(p_board_id,tile_id(change_.get_string('tileId')),change_.get_string('title'));
+                when 'layout' then
+                  inv_data.inv_dashboards.layout_tile(p_board_id,tile_id(change_.get_string('tileId')),
+                    before_tile_id(change_.get_string('beforeTileId')),change_.get_number('columnSpan'),change_.get_number('rowSpan'),
+                    change_.get_number('gridColumn'),change_.get_number('gridRow'));
+                else raise_application_error(-20048,'Invalid dashboard change.');
+              end case;
+            end loop;
+          end;
+        begin
+          inv_data.inv_ui.require_permission('REVIEW');
+          permission_ := case when inv_data.inv_ui.permitted('ADMIN')=1 then 'ADMIN' else 'REVIEW' end;
+          case apex_application.g_x01
+            when 'list' then result_ := inv_data.inv_dashboards.list_dashboards();
+            when 'read' then result_ := read_with_draft(numeric_id(input_),permission_);
+            when 'refresh' then
+              inv_data.inv_dashboards.refresh_tile(numeric_id(input_),numeric_id(apex_application.g_x03));
+              result_ := to_clob('{"refreshed":true}');
+            when 'create' then result_ := inv_data.inv_dashboards.create_dashboard(input_);
+            when 'rename' then
+              inv_data.inv_dashboards.rename_dashboard(numeric_id(input_),apex_application.g_x03);
+              result_ := to_clob('{"renamed":true}');
+            when 'delete' then
+              board_id_ := numeric_id(input_);
+              inv_data.inv_dashboards.delete_dashboard(board_id_);
+              for pin_ in (select seq_id from apex_collections
+                            where collection_name=pins_ and c001=actor_ and n001=board_id_) loop
+                apex_collection.delete_member(p_collection_name=>pins_,p_seq=>pin_.seq_id);
+              end loop;
+              result_ := to_clob('{"deleted":true}');
+            when 'save' then
+              save_changes(numeric_id(input_),permission_);
+              result_ := to_clob('{"saved":true}');
+            when 'stage_pin' then
+              turn_ := session_turn(apex_application.g_x03,permission_);
+              if trim(apex_application.g_x04) is null or length(trim(apex_application.g_x04))>100 or
+                 regexp_like(apex_application.g_x04,'[[:cntrl:]]') or apex_application.g_x05 is null or
+                 apex_application.g_x05 not in ('bar','pie','table','total') then
+                raise_application_error(-20052,'Enter a visualization title up to 100 characters and choose a supported display.');
+              end if;
+              if input_ is null then
+                result_ := inv_data.inv_dashboards.create_dashboard(apex_application.g_x06);
+                board_id_ := json_value(result_,'$.id' returning number);
+              else
+                board_id_ := numeric_id(input_);
+                result_ := inv_data.inv_dashboards.read_dashboard(board_id_);
+              end if;
+              declare
+                pending_count_ number;
+              begin
+                if not apex_collection.collection_exists(pins_) then apex_collection.create_collection(pins_); end if;
+                select count(*) into pending_count_ from apex_collections
+                 where collection_name=pins_ and c001=actor_ and c002=permission_ and n001=board_id_;
+                if pending_count_>=20 then raise_application_error(-20053,'You can stage up to 20 visualizations.'); end if;
+                apex_collection.add_member(p_collection_name=>pins_,p_c001=>actor_,p_c002=>permission_,
+                  p_c003=>'draft-apex-'||rawtohex(sys_guid()),p_c004=>apex_application.g_x03,
+                  p_c005=>trim(apex_application.g_x04),p_c006=>apex_application.g_x05,p_n001=>board_id_,p_clob001=>turn_);
+              end;
+              select json_object('dashboardId' value board_id_,'dashboardUrl' value apex_page.get_url(p_page=>15)
+                returning clob) into result_ from dual;
+            when 'pin' then
+              turn_ := session_turn(apex_application.g_x03,permission_);
+              if input_ is null then
+                result_ := inv_data.inv_dashboards.create_dashboard(apex_application.g_x06);
+                board_id_ := json_value(result_,'$.id' returning number);
+              else
+                board_id_ := numeric_id(input_);
+              end if;
+              result_ := inv_data.inv_dashboards.pin_tile(board_id_,apex_application.g_x04,
+                apex_application.g_x05,turn_,permission_);
+              select json_mergepatch(result_,json_object('dashboardId' value board_id_,
+                       'dashboardUrl' value apex_page.get_url(p_page=>15)) returning clob)
+                into result_ from dual;
+            when 'remove' then
+              inv_data.inv_dashboards.remove_tile(numeric_id(input_),numeric_id(apex_application.g_x03));
+              result_ := to_clob('{"removed":true}');
+            else raise_application_error(-20048,'Invalid dashboard action.');
+          end case;
+          commit;
+          apex_util.prn(result_,p_escape=>false);
+        exception
+          when no_data_found then
+            rollback;
+            sys.htp.prn('{"error":"The selected dashboard or answer is unavailable."}');
+          when others then
+            rollback;
+            if sqlcode between -20059 and -20048 then
+              message_ := substr(sqlerrm,12,512);
+              select json_object('error' value message_ returning clob) into result_ from dual;
+              apex_util.prn(result_,p_escape=>false);
+            else
+              raise;
+            end if;
+        end;
+        ```
+    }
+    security {
+        authorizationScheme: @review
+    }
+)
+
+appProcess manage_conversations (
+    name: MANAGE_INV_CONVERSATIONS
+    type: executeCode
+    execution {
+        point: ajaxCallback
+        sequence: 50
+    }
+    source {
+        location: localDatabase
+        language: plsql
+        plsqlCode:
+        ```plsql
+        declare
+          collection_ constant varchar2(30) := 'INV_QUERY_TRANSCRIPT';
+          actor_ constant varchar2(255) := upper(sys_context('APEX$SESSION','APP_USER'));
+          conversation_ varchar2(32767) := apex_application.g_x02;
+          title_ varchar2(32767);
+          epoch_ varchar2(4000);
+          permission_ varchar2(6);
+          found_ number;
+          result_ clob;
+        begin
+          inv_data.inv_ui.require_permission('REVIEW');
+          permission_ := case when inv_data.inv_ui.permitted('ADMIN')=1 then 'ADMIN' else 'REVIEW' end;
+          case apex_application.g_x01
+            when 'create' then
+              title_ := trim(conversation_);
+              if title_ is null or length(title_)>20 or regexp_like(title_,'[[:cntrl:]]') then
+                sys.htp.prn('{"error":"Enter a conversation name between 1 and 20 characters."}');
+                return;
+              end if;
+              conversation_ := rawtohex(sys_guid());
+              if not apex_collection.collection_exists(collection_) then
+                begin
+                  apex_collection.create_collection(collection_);
+                exception when others then
+                  if not apex_collection.collection_exists(collection_) then raise; end if;
+                end;
+              end if;
+              apex_collection.add_member(p_collection_name=>collection_,p_c001=>actor_,
+                p_c002=>conversation_,p_c004=>permission_,p_c006=>'THREAD',p_c007=>title_);
+              select json_object('conversationId' value conversation_ returning clob) into result_ from dual;
+            when 'delete' then
+              if conversation_='legacy' then
+                select coalesce(max(c002) keep (dense_rank last order by seq_id),actor_||':initial')
+                  into epoch_ from apex_collections
+                 where collection_name=collection_ and c001=actor_ and c003 is null and c006 is null;
+                select count(*) into found_ from apex_collections
+                 where collection_name=collection_ and c001=actor_ and c004=permission_
+                   and c003 is not null and c006 is null and c002=epoch_;
+              elsif regexp_like(conversation_,'^[0-9A-F]{32}$','c') then
+                select count(*) into found_ from apex_collections
+                 where collection_name=collection_ and c001=actor_ and c004=permission_
+                   and c003 is null and c006='THREAD' and c002=conversation_;
+              end if;
+              if nvl(found_,0)=0 then
+                sys.htp.prn('{"error":"The conversation is no longer available."}');
+                return;
+              end if;
+              inv_data.inv_query.clear_memory(conversation_);
+              if conversation_='legacy' then
+                apex_collection.add_member(p_collection_name=>collection_,p_c001=>actor_,
+                  p_c002=>actor_||':'||rawtohex(sys_guid()));
+                apex_collection.delete_members(p_collection_name=>collection_,p_attr_number=>2,p_attr_value=>epoch_);
+              else
+                apex_collection.delete_members(p_collection_name=>collection_,p_attr_number=>2,p_attr_value=>conversation_);
+              end if;
+              result_ := to_clob('{"deleted":true}');
+            else
+              raise_application_error(-20048,'Invalid conversation action.');
+          end case;
+          commit;
+          apex_util.prn(result_,p_escape=>false);
+        exception when others then
+          rollback;
+          raise;
+        end;
+        ```
+    }
+    security {
+        authorizationScheme: @review
+    }
+)

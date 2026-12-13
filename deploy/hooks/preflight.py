@@ -9,11 +9,23 @@ import re
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SQL_FILES = ("schema", "api", "uploads", "grants", "seed")
+SQL_FILES = ("schema", "api", "uploads", "query_agent", "grants", "seed")
+
+
+GROK_DIRECT_REGIONS = {"us-ashburn-1", "us-chicago-1", "us-phoenix-1"}
 
 
 class InputError(ValueError):
     """An actionable message safe to include in the Studio event log."""
+
+
+def validate_query_profile(inputs, region):
+    mode = inputs.get("query_agent_profile", "skip")
+    if mode not in {"skip", "prepare"}:
+        raise InputError("Choose a supported Select AI profile mode.")
+    if mode == "prepare" and region not in GROK_DIRECT_REGIONS:
+        raise InputError("Preparing Grok 4.7 requires Ashburn, Chicago, or Phoenix.")
+    return mode == "prepare"
 
 
 def context_file(variable):
@@ -152,6 +164,7 @@ def check_inputs(context):
         raise InputError("Select a new or an existing Functions application.")
     if inputs.get("iam_policy_mode", "create") not in ("create", "existing"):
         raise InputError("Choose Create IAM policies or Use existing IAM policies.")
+    validate_query_profile(inputs, context.get("region"))
     if network_mode == "new":
         check_new_network(inputs)
     if inputs["autonomous_database_mode"] == "new":

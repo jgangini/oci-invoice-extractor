@@ -24,6 +24,12 @@ def global_markup():
     return re.search(r"```html\n(.*?)\n\s*```", page, re.S)[1]
 
 
+def query_launcher_markup():
+    page = (APP / "pages/p00000-global-page.apx").read_text(encoding="utf8")
+    launcher = page.split("    region query_launcher (", 1)[1]
+    return re.search(r"```html\n(.*?)\n\s*```", launcher, re.S)[1]
+
+
 class ProcessingHistoryTest(unittest.TestCase):
     def test_history_preserves_pdf_owner_and_keeps_durable_originals_after_24_hours(self):
         page = (APP / "pages/p00001-lotes.apx").read_text(encoding="utf8")
@@ -340,6 +346,1424 @@ class ProcessingHistoryTest(unittest.TestCase):
 
 @unittest.skipUnless(BROWSER, "A local Chromium browser is required for the APEX controls test")
 class ApexControlsTest(unittest.TestCase):
+    def test_query_settings_save_only_after_confirmation(self):
+        source = (APP / "pages/p00012-query-settings.apx").read_text(encoding="utf8")
+        script = re.search(r"```javascript\n(.*?)\n\s*```", source, re.S)[1]
+        setup = """
+        const model="xai.grok-4.7";
+        const stored="## Saved instructions\\n\\nAn instruction.";
+        const markdown="## Rules\\n\\n- Use the **registered status**.";
+        let saves=[], previews=[], successes=0;
+        window.apex={server:{process:async (name,args)=>{
+          if(name==="READ_QUERY_SETTINGS") return {model,enabled:"N",instructions:stored.replaceAll("\\n","\\r\\n"),ready:1,maxQuestionChars:500};
+          if(name==="PREVIEW_QUERY_MARKDOWN") {
+            previews.push(args.x01);
+            if(args.x01===stored) return {html:"<h2>Saved instructions</h2>"+"<p>An instruction.</p>".repeat(60)};
+            return {html:'<h2 id="unexpected">Rules</h2><ul><li>Use the <strong>registered status</strong>.</li></ul><p><a href="https://example.invalid">Link</a><img src="https://example.invalid/image.png"></p>'};
+          }
+          saves.push(args);
+          return {saved:true,settings:{model,enabled:"Y",instructions:markdown,ready:1,maxQuestionChars:Number(args.x04)}};
+        }},message:{showPageSuccess:()=>successes++}};
+        """
+        checks = """
+        setTimeout(async ()=>{
+          try {
+            const check=(condition,message)=>{if(!condition) throw Error(message);};
+            const enabled=document.querySelector("#inv-query-enabled");
+            const instructions=document.querySelector("#inv-query-instructions");
+            const save=document.querySelector(".inv-query-save");
+            const dialog=document.querySelector("dialog[data-review]");
+            check(save.disabled && !enabled.disabled && !enabled.checked,"clean settings do not submit");
+            const modelSelect=document.querySelector(".inv-inset-label > select#inv-query-model");
+            const maximum=document.querySelector("#inv-query-maximum");
+            check(modelSelect && !modelSelect.disabled && modelSelect.options.length===1 &&
+                  modelSelect.value===model && modelSelect.labels[0].querySelector("span").textContent==="Model",
+                  "the configured Query Agent model is selected in the shared dropdown");
+            const enabledBox=enabled.getBoundingClientRect();
+            const labelBox=enabled.labels[0].querySelector("span").getBoundingClientRect();
+            check(enabled.labels[0].textContent.trim()==="Enable AI Assistant" && enabledBox.right<labelBox.left &&
+                  Math.abs((enabledBox.top+enabledBox.bottom)-(labelBox.top+labelBox.bottom))<2 &&
+                  modelSelect.getBoundingClientRect().top>labelBox.bottom,"the toggle sits beside its label above the model");
+            check(!document.querySelector("#inv-query-profile") && !document.querySelector("#inv-query-status").textContent,
+                  "a ready profile does not add a status message");
+            check(maximum.valueAsNumber===500 &&
+                  maximum.labels[0].getBoundingClientRect().left>=modelSelect.labels[0].getBoundingClientRect().right,
+                  "the default maximum is shown to the right of the model");
+            maximum.value="1001";
+            maximum.dispatchEvent(new Event("input",{bubbles:true}));
+            check(save.disabled && document.querySelector("#inv-query-status").textContent.includes("1 to 1000"),
+                  "an invalid maximum keeps settings from being saved");
+            maximum.value="750";
+            maximum.dispatchEvent(new Event("input",{bubbles:true}));
+            check(!save.disabled,"changing just the maximum enables Save");
+            const panel=document.querySelector(".inv-query-settings");
+            const rootFont=parseFloat(getComputedStyle(document.documentElement).fontSize);
+            const preview=document.querySelector("#inv-query-preview");
+            const previewButton=document.querySelector("#inv-query-preview-button");
+            const editButton=document.querySelector("#inv-query-edit-button");
+            const previewBox=preview.getBoundingClientRect();
+            check(Math.abs(maximum.labels[0].getBoundingClientRect().right-previewBox.right)<=1,
+                  "the settings row spans the same width as the instructions editor");
+            const help=document.getElementById(instructions.getAttribute("aria-describedby"));
+            check(help?.tagName==="P" && help.getBoundingClientRect().bottom<=enabledBox.top,
+                  "the Markdown help is a paragraph above the enable control");
+            check(Math.abs(previewBox.height-invoiceScrollSpace(panel, preview.parentElement))<=1,
+                  "the Markdown frame fills the available height");
+            check(previews[0]===stored && !preview.hidden && preview.querySelector("h2")?.textContent==="Saved instructions" &&
+                  instructions.hidden && previewButton.hidden && !editButton.hidden,"saved Markdown opens in preview");
+            check(preview.scrollHeight>preview.clientHeight && getComputedStyle(preview).overflowY==="auto" &&
+                  preview.classList.contains("inv-scroll-frame") && instructions.classList.contains("inv-scroll-frame"),
+                  "both modes use the shared scrollbar and long preview content scrolls inside its frame");
+            const editButtonBox=editButton.getBoundingClientRect();
+            check(editButton.querySelector("svg") && editButtonBox.width===editButtonBox.height &&
+                  editButtonBox.right<=previewBox.right && editButtonBox.top<previewBox.top+rootFont,
+                  "the edit icon is square and appears at the top right of the preview");
+            preview.click();
+            check(preview.hidden && !instructions.hidden && !previewButton.hidden && document.activeElement===instructions &&
+                  instructions.value===stored,"clicking the preview opens and focuses the source editor");
+            const editBox=instructions.getBoundingClientRect();
+            check(instructions.rows===12 && editBox.height>=15*rootFont && editBox.width>36*rootFont &&
+                  editBox.height===previewBox.height,"preview and editor share the same height");
+            panel.style.inlineSize="320px";
+            check(instructions.clientWidth<=panel.clientWidth,"the editor fits a narrow settings panel");
+            panel.style.inlineSize="";
+            instructions.value="";
+            previewButton.click();
+            check(!preview.hidden && preview.textContent==="No query instructions yet." && previews.length===1,
+                  "empty instructions show an editable preview without requesting Markdown conversion");
+            editButton.click();
+            check(!instructions.hidden && document.activeElement===instructions,"the edit button focuses the source editor");
+            enabled.click();
+            instructions.value=markdown;
+            instructions.dispatchEvent(new Event("input",{bubbles:true}));
+            const escapeEdit=new KeyboardEvent("keydown", {key:"Escape", bubbles:true, cancelable:true});
+            instructions.dispatchEvent(escapeEdit);
+            await new Promise(resolve=>setTimeout(resolve,0));
+            check(escapeEdit.defaultPrevented && previews[1]===markdown && !preview.hidden && preview.querySelector("h2")?.textContent==="Rules" &&
+                  preview.querySelector("ul strong")?.textContent==="registered status" && !preview.querySelector("a, img, [id]") &&
+                  instructions.value===markdown && !saves.length,"Escape shows the draft without active elements or saving");
+            check(instructions.hidden && document.activeElement===preview,"returning to preview focuses the scrollable region");
+            editButton.click();
+            save.click();
+            check(dialog.open && dialog.textContent.includes("xAI") && !saves.length,"enable discloses destination and waits for consent");
+            dialog.querySelector("[data-cancel]").click();
+            save.click();
+            dialog.querySelector("[data-confirm]").click();
+            await new Promise(resolve=>setTimeout(resolve,0));
+            check(saves.length===1 && saves[0].x01==="Y" && saves[0].x02===markdown && saves[0].x03==="Y" && saves[0].x04==="750",
+                  "the original Markdown is submitted with explicit consent");
+            check(save.disabled && enabled.checked && maximum.valueAsNumber===750 && instructions.value===markdown && successes===1 &&
+                  instructions.hidden && !preview.hidden,"saved Markdown returns to preview");
+            document.body.dataset.outcome="pass";
+          } catch(e) { document.body.dataset.outcome=e.message; }
+        }, 40);
+        """
+        css = re.search(r"```css\n(.*?)\n\s*```", source, re.S)[1]
+        self.run_controls(("00012",), setup + script + checks, f'<style>{css}</style><button class="inv-query-save">Save</button>')
+
+    def test_query_agent_renders_literal_results_and_manages_conversations(self):
+        setup = """
+        const literal="<img src=x>";
+        const sql="select bucket from inv_ai_monitoring where source = :source /* <img src=x> */";
+        const exact="12345678901234567890.123456";
+        let asked, createdName, deletes=0;
+        const threads={first:[{
+            question:"Prior question",
+            result:{status:"ok",sql,turnId:"TURN",presentation:"pie",filters:{metric:"executions",dimension:"state"},
+                    rows:[{group:"DONE",value:8},{group:"ERROR",value:2}]}
+          }]};
+        window.apex={server:{process:async (name,args)=>{
+          if(name==="MANAGE_INV_CONVERSATIONS" && args.x01==="create") {
+            createdName=args.x02;
+            threads.second=[];
+            return {conversationId:"second"};
+          }
+          if(name==="MANAGE_INV_CONVERSATIONS" && args.x02==="second") {
+            if(++deletes===1) return {deleted:false};
+            delete threads.second;
+            return {deleted:true};
+          }
+          if(name==="RESTORE_QUERY_CONVERSATION") {
+            const id=args.x01 || "first";
+            return {conversationId:id,conversations:Object.keys(threads).map(id=>({id,title:id==="second"?createdName:id})),turns:threads[id]};
+          }
+          asked=args;
+          const result={status:"ok",conversationId:args.x02,filters:{metric:"amounts",dimension:"none",source:"Batch",field:"invoice_total"},
+                  rows:Array.from({length:51},()=>({group:literal,value:exact}))};
+          threads[args.x02].push({question:args.x01,result});
+          return result;
+        }}};
+        """
+        checks = """
+        setTimeout(async()=>{
+          try {
+            const check=(condition,message)=>{if(!condition) throw Error(message);};
+            const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+            const dialog=document.querySelector("#inv-query-dialog");
+            document.querySelector(".inv-query-launcher").click();
+            await tick();
+            const question=dialog.querySelector("textarea");
+            const history=dialog.querySelector(".inv-query-history");
+            const status=dialog.querySelector("[role=status]");
+            const view=history.querySelector(".inv-query-view");
+            const chart=history.querySelector(".inv-query-chart");
+            check(!asked && history.querySelector(".inv-query-question").textContent==="Prior question" &&
+                  view.value==="pie" && chart.querySelector(".inv-query-pie") &&
+                  Number.parseFloat(getComputedStyle(view).borderRadius)>0,
+                  "opening a different page restores the session conversation and its requested pie chart");
+            const pie=chart.querySelector(".inv-query-pie");
+            const colors=[...pie.querySelectorAll("path")].map(sector=>getComputedStyle(sector).fill);
+            const keys=[...chart.querySelectorAll(".inv-query-key")].map(key=>getComputedStyle(key).backgroundColor);
+            check(pie.getBoundingClientRect().width>=160 && new Set(colors).size===2 && colors.every((color,i)=>color===keys[i]),
+                  "the larger pie uses distinct colors that match its legend");
+            const heading=history.querySelector(".inv-query-result-heading");
+            const add=heading.querySelector('[aria-label="Add visualization"]');
+            const sqlButton=add.previousElementSibling;
+            check(add.querySelector("svg") && sqlButton.textContent==="SQL" && sqlButton.previousElementSibling===view &&
+                  view.getBoundingClientRect().right<sqlButton.getBoundingClientRect().left &&
+                  sqlButton.getBoundingClientRect().right<add.getBoundingClientRect().left &&
+                  heading.getBoundingClientRect().top<chart.getBoundingClientRect().top,
+                  "place the result selector, SQL and Add visualization together in the result header");
+            heading.style.inlineSize="14rem";
+            const description=heading.querySelector("p");
+            const descriptionBounds=description.getBoundingClientRect();
+            const actionsBounds=add.parentElement.getBoundingClientRect();
+            check(description.scrollWidth>description.clientWidth && getComputedStyle(description).textOverflow==="ellipsis" &&
+                  description.title===description.textContent && descriptionBounds.right<actionsBounds.left &&
+                  Math.abs(descriptionBounds.top+descriptionBounds.height/2-actionsBounds.top-actionsBounds.height/2)<1,
+                  "a compact answer truncates its title and keeps the controls on the same line");
+            heading.style.inlineSize="";
+            const output=chart.parentElement;
+            const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
+            view.focus();
+            view.value="bar";
+            view.dispatchEvent(new Event("change"));
+            const bars=[...chart.querySelectorAll(".inv-query-bar span")];
+            check(bars.length===2 && chart.textContent.includes("Complete") && bars[1].style.inlineSize==="25%" &&
+                  bars[0].getBoundingClientRect().height>=10 &&
+                  bars.every((bar,i)=>getComputedStyle(bar).backgroundColor===colors[i]),
+                  "the same counts use thicker proportional bars with matching category colors");
+            const [resize]=output.getAnimations();
+            check(reduced ? !resize : resize?.effect.getTiming().duration===300 &&
+                  resize.effect.getKeyframes()[0].height!==resize.effect.getKeyframes()[1].height,
+                  "changing the result animates its height unless motion is reduced");
+            view.value="table";
+            view.dispatchEvent(new Event("change"));
+            check(chart.hidden && !history.querySelector(".inv-query-results").hidden && document.activeElement===view &&
+                  (reduced ? !output.getAnimations().length : resize.playState==="idle" && output.getAnimations().length===1),
+                  "a rapid switch replaces the animation, keeps focus and shows the table");
+            output.getAnimations().forEach(animation=>animation.finish());
+            sqlButton.click();
+            const sqlDialog=document.querySelector("#inv-query-sql-dialog");
+            check(sqlDialog.open && sqlDialog.querySelector("code").textContent===sql && !sqlDialog.querySelector("img") &&
+                  !sqlDialog.querySelector("table") && !sqlDialog.querySelector("[data-aux-close]").textContent.trim(),
+                  "the SQL-only dialog shows literal SQL and an icon close control");
+            sqlDialog.querySelector("[data-aux-close]").click();
+            sqlDialog.getAnimations().forEach(animation=>animation.finish());
+            await tick();
+            question.value="  "+literal+"  ";
+            question.dispatchEvent(new Event("input"));
+            document.querySelector("[data-query-send]").click();
+            await tick();
+            const latest=history.lastElementChild;
+            check(asked.x01===literal && asked.x02==="first" && latest.querySelector(".inv-query-question").textContent===literal &&
+                  latest.querySelector("td").textContent===literal && !latest.querySelector("img"),
+                  "user text and results stay literal");
+            check(latest.querySelectorAll("tbody tr").length===50 && latest.textContent.includes(exact) &&
+                  !latest.querySelector(".inv-query-chart"),
+                  "limit the currency groups and preserve exact decimal amounts in the table");
+            const menu=dialog.querySelector(".inv-query-menu");
+            menu.querySelector("summary").click();
+            menu.querySelector("[data-query-create]").click();
+            const newDialog=document.querySelector("#inv-query-create-dialog");
+            const nameInput=newDialog.querySelector("[data-query-name]");
+            const save=newDialog.querySelector("[data-query-confirm-create]");
+            check(newDialog.open && nameInput.maxLength===20 && save.disabled && !createdName,
+                  "new conversations prompt for a name capped at twenty characters");
+            nameInput.value="a".repeat(21);
+            nameInput.dispatchEvent(new Event("input"));
+            check(save.disabled,"an oversized conversation name cannot be submitted");
+            nameInput.value="New status check";
+            nameInput.dispatchEvent(new Event("input"));
+            save.click();
+            await tick();
+            const second=dialog.querySelector('[data-conversation-id="second"]');
+            check(!newDialog.open && !history.children.length && createdName==="New status check" &&
+                  second.textContent===createdName && second.getAttribute("aria-current")==="true" && !status.textContent,
+                  "creating opens an empty conversation without deleting the earlier thread");
+            menu.querySelector("summary").click();
+            menu.querySelector("[data-query-delete]").click();
+            const deletion=document.querySelector("#inv-query-delete-dialog");
+            const confirm=deletion.querySelector("[data-query-confirm-delete]");
+            check(deletion.open && !deletes,"deletion requests confirmation");
+            confirm.click();
+            await tick();
+            check(deletion.open && second.isConnected && deletion.querySelector("[role=status]").textContent.includes("could not be updated"),
+                  "a failed deletion keeps the conversation available");
+            confirm.click();
+            await tick();
+            check(!deletion.open && !second.isConnected && history.children.length===2 && !status.textContent &&
+                  document.activeElement===question,"delete only the chosen conversation and restore the remaining thread");
+            document.body.dataset.outcome="pass";
+          } catch(e) { document.body.dataset.outcome=e.message; }
+        }, 40);
+        """
+        for reduced_motion in (False, True):
+            with self.subTest(reduced_motion=reduced_motion):
+                self.run_controls(("00010",), setup + checks, query_launcher_markup(), reduced_motion=reduced_motion)
+
+    def test_dashboard_pins_refreshes_and_rearranges_saved_visualizations(self):
+        script = """
+        const pageUrl=new URL(location.href);
+        pageUrl.searchParams.set("session","123");
+        window.history.replaceState(null,"",pageUrl.href);
+        const base=document.createElement("base");
+        base.href=new URL(".",pageUrl.href).href;
+        document.head.append(base);
+        const globalScrollStyles=[...document.querySelectorAll("style")].find(style=>style.textContent.includes(".inv-scroll-frame {"));
+        document.body.append(globalScrollStyles);
+        const sharedChatStyles=[...document.querySelectorAll("style")].find(style=>style.textContent.includes(".inv-query-chat, .inv-dashboard-page"));
+        document.body.append(sharedChatStyles);
+        const resizeObservers=new Map();
+        window.ResizeObserver=class extends ResizeObserver {
+          constructor(callback) { super(callback); this.notify=callback; }
+          observe(element, options) { super.observe(element,options); resizeObservers.set(element,this.notify); }
+        };
+        const result={status:"ok",sql:"select count(*) from inv_ai_monitoring",presentation:"bar",
+          filters:{metric:"executions",dimension:"state"},rows:[{group:"DONE",value:8},{group:"ERROR",value:2}]};
+        const total={id:8,title:"Completed executions",presentation:"total",result:{...result,
+          filters:{metric:"executions",dimension:"none",state:"DONE"},rows:[{group:"Total",value:8}]}};
+        const legacy={id:9,title:"Older visualization",presentation:"pie"};
+        const savedAt="2026-11-24T08:30:00Z";
+        const refreshes=[], saves=[], deletes=[];
+        let saved, finishRefresh, finishBoardRead, delayedBoardRead, reads=0, snapshotValue=8, refreshedLegacy=false;
+        let qualityName, seeded=false, failSave=false, failDelete=false, operationsExists=true;
+        let order=[7,8,9], pendingPins=[];
+        document.querySelector("#inv-dashboard-test-region").append(document.querySelector("[data-dashboard-page]"));
+        window.apex={server:{process:async(name,data)=>{
+          if(name==="RESTORE_QUERY_CONVERSATION") return {conversationId:"fixture-session",
+            conversations:[{id:"fixture-session",title:"Counts by status"}],
+            turns:[{question:"Counts by status",result:{...result,turnId:"TURN"}}]};
+          if(name!=="MANAGE_INV_DASHBOARDS") throw Error(name);
+          if(data.x01==="list") return {dashboards:[
+            ...(operationsExists ? [{id:1,name:"Operations"}] : []),
+            ...(qualityName ? [{id:2,name:qualityName}] : [])
+          ]};
+          if(data.x01==="create" && data.x02==="Quality") {
+            qualityName=data.x02;
+            return {id:2};
+          }
+          if(data.x01==="create" && data.x02.toLowerCase()==="operations") return {error:"A dashboard with this name already exists."};
+          if(data.x01==="read") {
+            reads++;
+            if(data.x02===delayedBoardRead) await new Promise(resolve=>{finishBoardRead=resolve;});
+            const tiles=seeded && data.x02==="2" ? [
+              saved && {...saved,refreshedAt:savedAt,result:{...result,rows:[{group:"DONE",value:snapshotValue},{group:"ERROR",value:2},{group:"RUNNING",value:0}]}},
+              total, {...legacy,result:refreshedLegacy?result:null}
+            ].filter(Boolean) : [];
+            return {id:data.x02,name:qualityName,tiles:order.map(id=>tiles.find(tile=>tile.id===id)).filter(Boolean),
+              pendingPins:data.x02==="2" ? pendingPins : []};
+          }
+          if(data.x01==="refresh" && data.x02==="2") {
+            refreshes.push(data.x03);
+            return new Promise(resolve=>{finishRefresh=()=>{
+              if(data.x03===7) snapshotValue=12;
+              if(data.x03===9) refreshedLegacy=true;
+              resolve(data.x03===8 ? {error:"Fixture failure"} : {refreshed:true});
+            };});
+          }
+          if(data.x01==="save" && data.x02==="2") {
+            const operations=data.f01.map(JSON.parse);
+            saves.push(operations);
+            if(failSave) return {error:"Fixture save failed"};
+            for(const operation of operations) {
+              if(operation.action==="pin") {
+                seeded=true;
+                saved={id:7,title:operation.title,presentation:operation.presentation};
+              } else if(operation.action==="layout" && operation.tileId===7) {
+                saved={...saved,columnSpan:operation.columnSpan,rowSpan:operation.rowSpan};
+                order=[8,9,7];
+              } else if(operation.action==="remove" && operation.tileId===8) {
+                order=order.filter(id=>id!==8);
+              } else if(operation.action==="rename_tile" && operation.tileId===7) {
+                saved={...saved,title:operation.title};
+              } else throw Error("Unexpected dashboard edit");
+            }
+            return {saved:true};
+          }
+          if(data.x01==="rename" && data.x02==="2") {
+            if(data.x03.toLowerCase()==="operations") return {error:"A dashboard with this name already exists."};
+            qualityName=data.x03;
+            return {renamed:true};
+          }
+          if(data.x01==="delete") {
+            deletes.push(data.x02);
+            if(failDelete) return {error:"Fixture delete failed"};
+            if(data.x02==="2") qualityName=undefined;
+            else if(data.x02==="1") operationsExists=false;
+            else throw Error("Unexpected dashboard deletion");
+            return {deleted:true};
+          }
+          throw Error("Unexpected dashboard request");
+        }}};
+        const action=(tile,name)=>{
+          const menu=tile.querySelector("[data-board-tile-menu]");
+          menu.click();
+          [...menu.parentElement.querySelectorAll("button")].find(button=>button.textContent===name).click();
+        };
+        setTimeout(async()=>{
+          try {
+            const check=(condition,message)=>{if(!condition) throw Error(message);};
+            const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+            const panel=document.querySelector("#inv-query-dialog");
+            const tabs=document.querySelector("[data-board-tabs]");
+            const tabNav=tabs.parentElement;
+            const selected=()=>tabs.querySelector('[aria-selected="true"]');
+            const dashboardPanel=document.querySelector("#inv-dashboard-panel");
+            const finishMotion=()=>panel.getAnimations().forEach(animation=>animation.finish());
+            const refresh=document.querySelector("[data-board-refresh]");
+            const newBoard=document.querySelector("[data-board-create]");
+            const saveBoard=document.querySelector("[data-board-save]");
+            const title=document.querySelector(".t-Region-header h1 button");
+            check(selected().dataset.boardId==="1" && reads===1 && refresh.disabled && saveBoard.disabled &&
+                  title.textContent.trim()==="Operations" && dashboardPanel.getAttribute("aria-labelledby")===selected().id,
+                  "the dashboard opens with a cached read and disables refresh when empty");
+            check(refresh.closest(".t-Region-headerItems--buttons") && newBoard.closest(".t-Region-headerItems--buttons") &&
+                  saveBoard.parentElement.lastElementChild===saveBoard && tabs.classList.contains("inv-dashboard-tabs") &&
+                  tabNav.getBoundingClientRect().width===tabNav.parentElement.getBoundingClientRect().width &&
+                  getComputedStyle(dashboardPanel).overflowX==="hidden" && getComputedStyle(dashboardPanel).overflowY==="auto" &&
+                  [refresh,newBoard].every(button=>button.querySelector('svg[aria-hidden="true"]') && !button.textContent.trim() && button.getAttribute("aria-label")),
+                  "actions are in the region header and tabs span the dashboard width");
+            const footerGap=document.querySelector("#t_Footer").getBoundingClientRect().top-tabNav.getBoundingClientRect().bottom;
+            check(footerGap<=0 && footerGap>=-1,`tab strip meets the footer (${footerGap}px gap)`);
+            const activeTabStyle=getComputedStyle(selected());
+            check(activeTabStyle.backgroundColor==="rgb(199, 70, 52)" && activeTabStyle.borderRadius==="0px" &&
+                  activeTabStyle.fontWeight===getComputedStyle(tabs).fontWeight &&
+                  Math.abs(selected().getBoundingClientRect().top-tabNav.getBoundingClientRect().top-
+                    parseFloat(getComputedStyle(tabNav).borderTopWidth))<1,
+                  "the active tab uses the header red, square corners, regular text and no gap below the gray line");
+            newBoard.click();
+            const duplicate=document.querySelector("#inv-query-save-dialog");
+            const dashboardName=duplicate.querySelector("[data-dashboard-name]");
+            dashboardName.focus();
+            const nameFocus=getComputedStyle(dashboardName.parentElement);
+            const createSubmit=duplicate.querySelector("[data-dashboard-submit]");
+            check(getComputedStyle(dashboardName.previousElementSibling).textDecorationLine==="none" &&
+                  nameFocus.outlineStyle==="none" && nameFocus.borderColor==="rgb(138, 117, 100)" &&
+                  Math.abs(createSubmit.getBoundingClientRect().right-createSubmit.parentElement.getBoundingClientRect().right)<1,
+                  "the dashboard name shows focus on its border and Save sits at the right of the dialog");
+            const createClose=duplicate.querySelector("[data-aux-close]");
+            const closeBounds=createClose.getBoundingClientRect();
+            check(createClose.classList.contains("inv-query-header-button") && createClose.querySelector(".fa-times") &&
+                  closeBounds.width===closeBounds.height,"the dashboard dialog uses the assistant's square close button");
+            dashboardName.value=" operations ";
+            duplicate.querySelector("[data-dashboard-submit]").click();
+            await tick();
+            check(duplicate.open && duplicate.textContent.includes("already exists"),"duplicate create displays the existing-name error in place");
+            duplicate.querySelector("[data-aux-close]").click();
+            document.querySelector(".inv-query-launcher").click();
+            finishMotion();
+            await tick();
+            const view=panel.querySelector(".inv-query-view");
+            view.value="pie";
+            view.dispatchEvent(new Event("change"));
+            const add=panel.querySelector('.inv-query-result-heading [aria-label="Add visualization"]');
+            check(add.querySelector("svg") && !add.textContent.trim(),"the chat answer exposes an icon-only action in its header");
+            add.click();
+            await tick();
+            const save=document.querySelector("#inv-query-save-dialog");
+            check(save.open && save.querySelectorAll("option").length===2,"save dialog offers an existing board or a new board");
+            const target=save.querySelector("[data-dashboard-target]");
+            target.focus();
+            check(getComputedStyle(target.previousElementSibling).textDecorationLine==="none" &&
+                  getComputedStyle(target.parentElement).outlineStyle==="solid",
+                  "the Dashboard field uses an accessible outline without underlining the label");
+            save.querySelector("[data-dashboard-title]").value="By status";
+            save.querySelector("[data-dashboard-name]").value="Quality";
+            save.querySelector("[data-dashboard-submit]").click();
+            await tick();
+            finishMotion();
+            await tick();
+            check(!save.open && !panel.open && !saveBoard.disabled && refresh.disabled && !saves.length &&
+                  dashboardPanel.textContent.includes("By status"),"pin previews the chosen view as a draft without saving it");
+            saveBoard.click();
+            await tick();
+            const [pinned]=saves[0];
+            check(saveBoard.disabled && !refresh.disabled && pinned.turnId==="TURN" && pinned.presentation==="pie" &&
+                  pinned.clientId.startsWith("draft-") && !Object.values(pinned).includes(result.sql),
+                  "Save submits the selected view and trusted turn identifier without raw SQL");
+            let tile=document.querySelector(".inv-dashboard-tile");
+            check(selected().dataset.boardId==="2" && location.hash==="#dashboard-2" &&
+                  tile.querySelector("h3").textContent.trim()==="By status" && tile.querySelector(".inv-query-view").value==="pie" &&
+                  !tile.querySelector(":scope > p") &&
+                  tile.querySelector(".inv-query-pie").getBoundingClientRect().width>160 &&
+                  tile.querySelector("time").dateTime===savedAt &&
+                  document.querySelector(".inv-dashboard-total strong").textContent==="8",
+                  "select the new board and give the pie and total their own large display areas");
+            selected().dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",bubbles:true}));
+            const operations=tabs.firstElementChild;
+            check(document.activeElement===operations && selected().dataset.boardId==="2",
+                  "arrow keys move focus before manual tab activation");
+            operations.click();
+            await tick();
+            check(selected()===operations && location.hash==="#dashboard-1" &&
+                  location.pathname===pageUrl.pathname && location.search===pageUrl.search,
+                  "tab activation retains the APEX route and session despite the base element");
+            pageUrl.hash="dashboard-2";
+            const tabsTop=tabNav.getBoundingClientRect().top;
+            const panelHeight=dashboardPanel.clientHeight;
+            delayedBoardRead="2";
+            window.history.pushState(null,"",pageUrl.href);
+            window.dispatchEvent(new HashChangeEvent("hashchange"));
+            const skeleton=dashboardPanel.querySelector(".inv-dashboard-skeleton");
+            check(dashboardPanel.getAttribute("aria-busy")==="true" && getComputedStyle(skeleton).visibility==="hidden",
+                  "the panel marks loading without flashing a placeholder immediately");
+            await new Promise(resolve=>setTimeout(resolve,150));
+            check(getComputedStyle(skeleton).visibility==="visible" && skeleton.getAttribute("aria-hidden")==="true" &&
+                  dashboardPanel.clientHeight===panelHeight && tabNav.getBoundingClientRect().top===tabsTop,
+                  "a slow switch shows a decorative skeleton and keeps the tab bar fixed");
+            delayedBoardRead=null;
+            finishBoardRead();
+            await tick();
+            check(selected().dataset.boardId==="2" && refreshes.length===0 && !refresh.disabled &&
+                  dashboardPanel.textContent.includes("No saved result") && dashboardPanel.getAttribute("aria-busy")==="false" &&
+                  !dashboardPanel.hasAttribute("data-show-skeleton") && tabNav.getBoundingClientRect().top===tabsTop,
+                  "switching tabs reads saved results and guides older tiles to manual refresh");
+            const tabGrid=dashboardPanel.querySelector("[data-board-tiles]");
+            const tabMotion=tabGrid.getAnimations();
+            check(matchMedia("(prefers-reduced-motion: reduce)").matches ? !tabMotion.length :
+                  tabMotion.length===1 && tabMotion[0].effect.getKeyframes()[0].opacity<1 &&
+                  tabMotion[0].effect.getKeyframes()[0].translate===undefined,
+                  "switching boards reveals only the selected dashboard and respects the motion preference");
+            tabMotion.forEach(animation=>animation.finish());
+            const previousReads=reads;
+            const confirmRefresh=document.querySelector("[data-board-refresh-confirm]");
+            const progress=document.querySelector("[data-board-refresh-progress]");
+            const actionsAlignRight=dialog=>{
+              const actions=dialog.querySelector(".inv-query-result-actions");
+              const [cancel,primary]=Array.from(actions.querySelectorAll("button")).slice(-2);
+              const cancelBounds=cancel.getBoundingClientRect();
+              const primaryBounds=primary.getBoundingClientRect();
+              return cancelBounds.right<primaryBounds.left &&
+                Math.abs(primaryBounds.right-actions.getBoundingClientRect().right)<1;
+            };
+            refresh.click();
+            check(confirmRefresh.open && refreshes.length===0,"the refresh icon asks for confirmation before running any queries");
+            check(actionsAlignRight(confirmRefresh),"Cancel and Refresh are aligned to the right");
+            confirmRefresh.querySelector("[data-board-refresh-cancel]").click();
+            check(!confirmRefresh.open && !progress.open && reads===previousReads,"cancel leaves cached results untouched");
+            const realNow=performance.now;
+            let refreshClock=0;
+            performance.now=()=>refreshClock;
+            refresh.click();
+            confirmRefresh.querySelector("[data-board-refresh-start]").click();
+            const bar=progress.querySelector("progress");
+            const percent=progress.querySelector("[data-board-refresh-percent]");
+            const progressClose=progress.querySelector("header [data-board-progress-close]");
+            const finishedTag=progress.querySelector("[data-board-refresh-finished]");
+            const statusRow=progress.querySelector("[data-board-refresh-status]");
+            const resultHeaders=[...progress.querySelectorAll("thead th")];
+            const firstResult=progress.querySelector("tbody tr");
+            const rowPadding=getComputedStyle(firstResult.cells[0]);
+            const rem=Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+            check(progress.open && bar.max===3 && bar.value===0 && refreshes.join() === "7" &&
+                  progress.textContent.includes("1 of 3 · By status") && percent.textContent==="0%" &&
+                  percent.getBoundingClientRect().left>statusRow.getBoundingClientRect().left &&
+                  bar.getBoundingClientRect().top-statusRow.getBoundingClientRect().bottom<rem &&
+                  progress.getBoundingClientRect().width>30*rem && Number.parseFloat(rowPadding.paddingInlineStart)>0 &&
+                  Number.parseFloat(rowPadding.paddingInlineEnd)>0 && progressClose.querySelector(".fa-times") && finishedTag.hidden,
+                  "the progress dialog is wider, with padded rows, a right-aligned percentage and a close icon in its header");
+            check(resultHeaders.map(cell=>cell.textContent).join() === "Visualization,Status,Time" &&
+                  resultHeaders.every(cell=>cell.scope==="col" && getComputedStyle(cell).position==="sticky") &&
+                  firstResult.cells[0].scope==="row" && firstResult.cells[2].textContent==="—" &&
+                  [...firstResult.cells].every(cell=>getComputedStyle(cell).verticalAlign==="middle"),
+                  "refresh results have three sticky column headers and vertically centered cells");
+            const dismiss=new Event("cancel",{cancelable:true});
+            progress.dispatchEvent(dismiss);
+            check(dismiss.defaultPrevented && progress.querySelector("[data-board-progress-close]").disabled,"dismissal waits for the refresh to finish");
+            refreshClock+=3723000;
+            finishRefresh();
+            await tick();
+            check(bar.value===1 && percent.textContent==="33%" && refreshes.join() === "7,8" && progress.textContent.includes("2 of 3 · Completed executions"),
+                  "queries run in sequence and progress advances after each response");
+            refreshClock+=4500;
+            finishRefresh();
+            await tick();
+            check(bar.value===2 && refreshes.join() === "7,8,9" && progress.textContent.includes("Failed"),
+                  "a failed query is marked and later visualizations still update");
+            refreshClock+=1000;
+            finishRefresh();
+            await tick();
+            performance.now=realNow;
+            check(bar.value===3 && percent.textContent==="100%" && progress.textContent.includes("2 of 3 visualizations updated. 1 failed.") &&
+                  document.querySelector(".inv-dashboard-total strong").textContent==="8" && !dashboardPanel.textContent.includes("No saved result"),
+                  "the summary reports partial success and the failed visualization keeps its last saved result");
+            const durations=[...progress.querySelectorAll("tbody time")];
+            check(!finishedTag.hidden && finishedTag.textContent==="Finished" &&
+                  finishedTag.getBoundingClientRect().left>progress.querySelector("header h2").getBoundingClientRect().right &&
+                  finishedTag.getBoundingClientRect().right<progressClose.getBoundingClientRect().left &&
+                  durations.map(time=>time.textContent).join(",")==="01:02:03,00:00:05,00:00:01" &&
+                  durations.every(time=>time.parentElement.cellIndex===2),
+                  "Finished is shown next to Close and durations appear in the Time column");
+            progress.querySelector("[data-board-progress-close]").click();
+            await tick();
+            check(!progress.open && document.activeElement===refresh,"closing the completed refresh restores focus");
+            tile=document.querySelector(".inv-dashboard-tile");
+            const tileView=tile.querySelector(".inv-query-view");
+            const cardControls=tile.querySelector("header .inv-dashboard-card-controls");
+            check(tileView.parentElement===cardControls &&
+                  tileView.parentElement.firstElementChild===tileView,"put the dashboard view selector before the card actions in its header");
+            const hidesIdleControls=matchMedia("(hover: hover) and (pointer: fine)").matches && !tile.matches(":hover");
+            const tileHeading=tile.querySelector("header h3 button > span");
+            const originalTitle=tileHeading.textContent;
+            tileHeading.textContent="Executions by status this month";
+            tile.style.inlineSize="330px";
+            const headerHeight=tileHeading.closest("header").clientHeight;
+            check(getComputedStyle(cardControls).opacity===(hidesIdleControls ? "0" : "1") &&
+                  (!hidesIdleControls || tileHeading.scrollWidth<=tileHeading.clientWidth),
+                  "the dashboard view selector shares the visibility of the card actions");
+            tileView.focus();
+            check(document.activeElement===tileView && getComputedStyle(cardControls).opacity==="1" &&
+                  tileHeading.scrollWidth>tileHeading.clientWidth && getComputedStyle(tileHeading).textOverflow==="ellipsis" &&
+                  tileHeading.closest("header").clientHeight===headerHeight,
+                  `revealing card actions truncates the title without adding a second row (${document.activeElement===tileView}, `+
+                  `${getComputedStyle(cardControls).opacity}, ${tileHeading.scrollWidth}/${tileHeading.clientWidth}, `+
+                  `${getComputedStyle(tileHeading).textOverflow}, ${tileHeading.closest("header").clientHeight}/${headerHeight}, `+
+                  `${tile.clientWidth}/${tileHeading.closest("header").clientWidth}/${cardControls.clientWidth})`);
+            tileHeading.textContent=originalTitle;
+            tile.style.inlineSize="";
+            refresh.focus();
+            const chart=tile.querySelector("figure");
+            const pie=chart.querySelector(".inv-query-pie");
+            const shortPie=pie.getBoundingClientRect().width;
+            tile.style.minBlockSize="36rem";
+            const tilePadding=parseFloat(getComputedStyle(tile).paddingBottom)+parseFloat(getComputedStyle(tile).borderBottomWidth);
+            const timestamp=tile.querySelector("time");
+            const centeredChart=()=>{
+              const heading=tile.querySelector("header").getBoundingClientRect();
+              const plotted=chart.getBoundingClientRect();
+              const footer=timestamp.getBoundingClientRect();
+              return Math.abs(plotted.top-heading.bottom-(footer.top-plotted.bottom))<1 &&
+                Math.abs(tile.getBoundingClientRect().bottom-footer.bottom-tilePadding)<1 &&
+                footer.left===heading.left;
+            };
+            const tallPie=pie.getBoundingClientRect();
+            check(centeredChart() && tallPie.width>shortPie && Math.abs(tallPie.width-tallPie.height)<1 &&
+                  tallPie.width<=chart.clientWidth+1,
+                  "a tall card grows the pie within its width, centers it and keeps the timestamp at the bottom left");
+            const legend=chart.querySelector(".inv-query-pie-legend");
+            const categories=Array.from(legend.querySelectorAll("button"));
+            const sectors=chart.querySelectorAll(".inv-query-pie path");
+            check(tileView.value==="pie" && categories[0].getAttribute("aria-label").includes(" · 12 ") && reads===previousReads+1,
+                  "refreshing asks for current results and preserves the chart type");
+            check(getComputedStyle(legend).display==="flex" && categories.map(button=>button.textContent).join(",")==="Complete,Error,Running" &&
+                  sectors.length===2,"the horizontal legend only shows category names and zero values need no sector");
+            const tooltip=chart.querySelector(".inv-query-pie-tooltip");
+            const tooltipBackground=getComputedStyle(tooltip).backgroundColor;
+            sectors[1].dispatchEvent(new PointerEvent("pointerenter"));
+            check(!tooltip.hidden && tooltip.textContent.includes("Error · 2"),"hovering a segment reveals its details");
+            sectors[1].dispatchEvent(new PointerEvent("pointerleave"));
+            check(tooltip.hidden,"leaving a segment dismisses the tooltip");
+            categories[2].focus();
+            check(!tooltip.hidden && tooltip.textContent.includes("Running · 0 (0%)"),"keyboard focus can read zero-valued categories");
+            tileView.value="bar";
+            tileView.dispatchEvent(new Event("change"));
+            check(chart.dataset.view==="bar" && chart.querySelector(".inv-query-bar span").style.blockSize==="100%",
+                  "vertical bars use the measured value for height");
+            const axis=chart.querySelector(".inv-query-bar-axis");
+            const barList=chart.querySelector("ul");
+            const barItems=[...barList.children];
+            const tallAxis=axis.getBoundingClientRect().height;
+            tile.style.minBlockSize="";
+            const shortAxis=axis.getBoundingClientRect().height;
+            tile.style.minBlockSize="36rem";
+            check([...axis.children].map(label=>label.textContent).join(",")==="12,9,6,3,0" &&
+                  getComputedStyle(axis).borderInlineEndWidth==="1px" &&
+                  getComputedStyle(barList,"::before").borderBlockStartWidth==="1px" &&
+                  !barList.querySelector("strong") && centeredChart() && tallAxis>shortAxis,
+                  "vertical bars expand with the card and keep the axes without a permanent row of values");
+            const barPopup=chart.querySelector(".inv-query-bar-tooltip");
+            const firstBar=barItems[0].querySelector(".inv-query-bar");
+            const mark=firstBar.firstElementChild;
+            check(barPopup.hidden,"the tooltip is hidden at rest");
+            mark.dispatchEvent(new PointerEvent("pointerenter"));
+            check(!barPopup.hidden && barPopup.textContent==="Complete · 12 (85.7%)" &&
+                  barPopup.getBoundingClientRect().bottom<=mark.getBoundingClientRect().top &&
+                  getComputedStyle(barPopup).backgroundColor===tooltipBackground,
+                  "the tooltip appears above the bar with its total, percentage and the same treatment as the pie tooltip");
+            mark.dispatchEvent(new PointerEvent("pointerleave"));
+            check(barPopup.hidden,"leaving the bar hides the tooltip");
+            firstBar.click();
+            check(document.activeElement===firstBar && firstBar.getAttribute("aria-label")===barPopup.textContent && !barPopup.hidden,
+                  "focus reveals the same bar details to the user and assistive technology");
+            barItems[2].querySelector(".inv-query-bar").focus();
+            check(barPopup.textContent==="Running · 0 (0%)","zero values also have accessible details");
+            refresh.focus();
+            check(barPopup.hidden,"moving focus away hides the tooltip again");
+            tileView.value="horizontal";
+            tileView.dispatchEvent(new Event("change"));
+            const horizontalRows=chart.querySelector("ul");
+            const horizontalTrack=horizontalRows.querySelector(".inv-query-bar");
+            const tallRows=horizontalRows.getBoundingClientRect();
+            const plotBounds=chart.getBoundingClientRect();
+            tile.style.minBlockSize="";
+            check(chart.dataset.view==="horizontal" && horizontalTrack.firstElementChild.style.inlineSize==="100%" &&
+                  Math.abs(tallRows.height-horizontalRows.getBoundingClientRect().height)<1 &&
+                  Math.abs(tallRows.top-plotBounds.top-(plotBounds.bottom-tallRows.bottom))<1,
+                  "horizontal bars remain compact and centered when the card grows");
+            tileView.value="table";
+            tileView.dispatchEvent(new Event("change"));
+            const tileBody=tile.querySelector(".inv-dashboard-tile-body");
+            const tableFrame=tileBody.querySelector(".inv-query-results");
+            const compactTableHeight=tableFrame.getBoundingClientRect().height;
+            tile.style.minBlockSize="36rem";
+            check(chart.hidden && tableFrame.getBoundingClientRect().height===compactTableHeight &&
+                  compactTableHeight<tileBody.clientHeight,
+                  "the results table keeps its natural height when the tile grows");
+            tile.style.minBlockSize="";
+            action(tile,"View SQL");
+            const sql=document.querySelector("#inv-query-sql-dialog");
+            check(sql.open && sql.querySelector("code").textContent===result.sql && !sql.querySelector("table"),
+                  "saved tiles open the same query-only SQL popup");
+            sql.querySelector("[data-aux-close]").click();
+            sql.getAnimations().forEach(animation=>animation.finish());
+            await tick();
+            const menu=tile.querySelector("[data-board-tile-menu]");
+            menu.focus();
+            const menuBounds=menu.getBoundingClientRect();
+            const moveBounds=tile.querySelector("[data-board-tile-move]").getBoundingClientRect();
+            check(moveBounds.right<menuBounds.left && menuBounds.right===menu.closest("header").getBoundingClientRect().right,
+                  "the actions menu is the rightmost control in the card header");
+            const saveBounds=saveBoard.getBoundingClientRect();
+            const toolbarIcons=[refresh, document.querySelector("[data-board-create]")];
+            check(menu.querySelector("svg") && menuBounds.width===menuBounds.height && toolbarIcons.every(icon=>{
+              const rect=icon.getBoundingClientRect();
+              return rect.width===rect.height && rect.height===saveBounds.height;
+            }),"the SVG buttons are square and toolbar icons match Save's height");
+            action(tile,"Resize");
+            const layoutDialog=document.querySelector("[data-board-layout-dialog]");
+            const resizeReduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
+            const resizeModalMotion=()=>layoutDialog.getAnimations().find(animation=>animation.transitionProperty==="opacity");
+            const finishLayoutDialogMotion=()=>layoutDialog.getAnimations().forEach(animation=>animation.finish());
+            const finishResize=async()=>{
+              finishLayoutDialogMotion();
+              await tick();
+              document.querySelectorAll(".inv-dashboard-tile").forEach(card=>card.getAnimations().forEach(animation=>animation.finish()));
+            };
+            check(layoutDialog.open && layoutDialog.querySelectorAll("select").length===2 && saves.length===1,
+                  "the resize dialog only offers width and height");
+            check(actionsAlignRight(layoutDialog),"Cancel and Save are aligned to the right in Resize");
+            check(resizeReduced ? !resizeModalMotion() : resizeModalMotion()?.effect.getTiming().duration===250,
+                  "Resize opens with the existing motion preference");
+            const resizeWidth=layoutDialog.querySelector("[data-board-layout-columns]");
+            const resizeHeight=layoutDialog.querySelector("[data-board-layout-rows]");
+            const resizeSubmit=layoutDialog.querySelector("[data-board-layout-submit]");
+            finishLayoutDialogMotion();
+            resizeWidth.value="2";
+            layoutDialog.querySelector("[data-board-layout-cancel]").click();
+            check(resizeReduced ? !layoutDialog.open : resizeModalMotion()?.effect.getTiming().duration===150,
+                  "Cancel closes Resize smoothly");
+            await finishResize();
+            check(saveBoard.disabled && !layoutDialog.open,"Cancel leaves the dashboard dimensions unchanged");
+            action(document.querySelector(".inv-dashboard-tile"),"Resize");
+            finishLayoutDialogMotion();
+            resizeWidth.value="2";
+            const oldTileWidth=document.querySelector(".inv-dashboard-tile").getBoundingClientRect().width;
+            resizeSubmit.click();
+            check(!saveBoard.disabled && !refresh.disabled,"a resize enables Save without blocking Refresh");
+            const resizedCards=[...document.querySelectorAll(".inv-dashboard-tile")];
+            const resizing=resizedCards.map(card=>card.getAnimations()[0]).filter(Boolean);
+            check(resizeReduced ? !resizing.length : resizing.length>1 &&
+                  Math.abs(resizedCards[0].getBoundingClientRect().width-oldTileWidth)<1 &&
+                  resizing.every(animation=>animation.effect.getTiming().duration===300),
+                  "a width change animates the resized card and displaced cards unless motion is reduced");
+            await finishResize();
+            check(resizedCards[0].getBoundingClientRect().width>oldTileWidth &&
+                  document.activeElement===resizedCards[0].querySelector("[data-board-tile-menu]"),
+                  "the card reaches its new width and receives focus once the dialog closes");
+            action(document.querySelector(".inv-dashboard-tile"),"Resize");
+            resizeWidth.value="1";
+            resizeSubmit.click();
+            check(saveBoard.disabled && !refresh.disabled,"reverting a resize disables Save again");
+            await finishResize();
+            action(document.querySelector(".inv-dashboard-tile"),"Resize");
+            resizeHeight.value="2";
+            resizeSubmit.click();
+            check(document.querySelector(".inv-dashboard-tile").dataset.rows==="2" &&
+                  (resizeReduced || document.querySelector(".inv-dashboard-tile").getAnimations().length),
+                  "a height-only change also animates the card");
+            await finishResize();
+            action(document.querySelector(".inv-dashboard-tile"),"Resize");
+            resizeWidth.value="2";
+            resizeSubmit.click();
+            await finishResize();
+            tile=document.querySelector(".inv-dashboard-tile");
+            const grip=tile.querySelector("[data-board-tile-move]");
+            const boardTiles=dashboardPanel.querySelector("[data-board-tiles]");
+            const drop=boardTiles.lastElementChild;
+            drop.scrollIntoView({block:"nearest"});
+            const bounds=drop.getBoundingClientRect();
+            const viewport=dashboardPanel.getBoundingClientRect();
+            const x=bounds.left+10, y=Math.max(bounds.top,viewport.top)+10;
+            const pointer=(type,clientX,clientY)=>grip.dispatchEvent(new PointerEvent(type,
+              {pointerId:1,isPrimary:true,button:0,clientX,clientY,bubbles:true}));
+            grip.setPointerCapture=()=>{};
+            pointer("pointerdown",x-20,y);
+            pointer("pointermove",x,y);
+            check(tile.classList.contains("is-moving") && drop.hasAttribute("data-drop"),"drag highlights the drop target");
+            pointer("pointercancel",x,y);
+            check(boardTiles.firstElementChild===tile && !drop.hasAttribute("data-drop"),"canceling a drag leaves the order intact");
+            pointer("pointerdown",x-20,y);
+            pointer("pointermove",x,y);
+            pointer("pointerup",x,y);
+            const ordered=[...document.querySelectorAll(".inv-dashboard-tile")];
+            tile=ordered[2];
+            check(!layoutDialog.open && saves.length===1 && refreshes.length===3 && !saveBoard.disabled && !refresh.disabled &&
+                  tile.querySelector("h3").textContent.trim()==="By status" &&
+                  getComputedStyle(tile).gridColumnEnd==="span 2" && getComputedStyle(tile).gridRowEnd==="span 2" &&
+                  document.activeElement===tile.querySelector("[data-board-tile-move]") && !drop.hasAttribute("data-drop"),
+                  "dropping moves the tile in the draft and preserves its size and focus");
+            check(!dashboardPanel.querySelector("[data-board-status]").textContent &&
+                  dashboardPanel.querySelector("[data-board-announcement].u-VisuallyHidden").textContent.includes("moved to"),
+                  "the move is announced without creating a visible status above the cards");
+            document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",bubbles:true}));
+            check(boardTiles.children[1].querySelector("h3").textContent.trim()==="By status","arrow keys also reorder a focused tile");
+            document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true}));
+            tile=boardTiles.lastElementChild;
+            dashboardPanel.style.inlineSize="320px";
+            resizeObservers.get(boardTiles)();
+            check(getComputedStyle(tile).gridColumnStart==="1" && getComputedStyle(tile).gridColumnEnd==="span 1" &&
+                  getComputedStyle(tile).gridRowEnd==="span 2",
+                  "a wide visualization fits one column on narrow screens while keeping its requested height");
+            dashboardPanel.style.inlineSize="";
+            resizeObservers.get(boardTiles)();
+            refresh.click();
+            confirmRefresh.querySelector("[data-board-refresh-start]").click();
+            check(progress.open && saveBoard.disabled,"running Refresh prevents simultaneous Save");
+            for(let i=0;i<3;i++) { finishRefresh(); await tick(); }
+            progress.querySelector("[data-board-progress-close]").click();
+            check(!saveBoard.disabled && !refresh.disabled && boardTiles.lastElementChild.querySelector("h3").textContent.trim()==="By status" &&
+                  saves.length===1,"refresh reloads results and keeps the pending card layout");
+            action(boardTiles.firstElementChild,"Delete");
+            const removal=document.querySelector("[data-board-remove-dialog]");
+            check(removal.open && removal.textContent.includes("Completed executions") && saves.length===1,"remove prompts for confirmation");
+            check(actionsAlignRight(removal),"Cancel and Delete are aligned to the right");
+            removal.querySelector("[data-board-remove-cancel]").click();
+            check(!removal.open && document.querySelectorAll(".inv-dashboard-tile").length===3,"cancel keeps the visualization");
+            action(boardTiles.firstElementChild,"Delete");
+            removal.querySelector("[data-board-remove-confirm]").click();
+            check(!removal.open && document.querySelectorAll(".inv-dashboard-tile").length===2 && saves.length===1,"confirmed removal stays a draft");
+            const rename=document.querySelector("[data-board-rename-dialog]");
+            const openDelete=rename.querySelector("[data-board-delete-open]");
+            const renamedTitle="Document statuses this month";
+            boardTiles.querySelector('[data-board-tile-title="7"]').click();
+            check(rename.open && rename.querySelector("h2").textContent==="Rename visualization" &&
+                  rename.querySelector("input").value==="By status" && getComputedStyle(openDelete).display==="none",
+                  "the visualization title opens rename without a dashboard delete action");
+            rename.querySelector("input").value=" ";
+            rename.querySelector("[data-board-rename-submit]").click();
+            check(rename.open && rename.textContent.includes("Enter a visualization title"),"blank visualization names are rejected");
+            rename.querySelector("input").value="  "+renamedTitle+"  ";
+            rename.querySelector("[data-board-rename-submit]").click();
+            check(!rename.open && document.activeElement.textContent.trim()===renamedTitle && saves.length===1 && !saveBoard.disabled,
+                  "Rename changes the draft and restores focus to the updated title");
+            selected().dispatchEvent(new MouseEvent("dblclick",{bubbles:true}));
+            check(rename.open && rename.querySelector("input").value==="Quality","double-click opens rename with the current name");
+            check(actionsAlignRight(rename),"Cancel and Rename are aligned to the right");
+            check(openDelete.offsetLeft < rename.querySelector("[data-board-rename-cancel]").offsetLeft,
+                  "Delete dashboard is placed before Cancel");
+            rename.querySelector("input").value="operations";
+            rename.querySelector("[data-board-rename-submit]").click();
+            await tick();
+            check(rename.open && selected().textContent==="Quality" && rename.textContent.includes("already exists"),
+                  "duplicate name keeps the rename dialog open with a clear error");
+            rename.querySelector("[data-board-rename-cancel]").click();
+            title.click();
+            check(rename.open && rename.querySelector("input").value==="Quality","clicking the active dashboard heading opens rename");
+            const longName="Quality review for operational monitoring and monthly verification across all business units";
+            rename.querySelector("input").value="  "+longName+"  ";
+            rename.querySelector("[data-board-rename-submit]").click();
+            await tick();
+            const tabLabel=selected().querySelector("span");
+            check(!rename.open && selected().title===longName && title.textContent.trim()===longName && !saveBoard.disabled &&
+                  getComputedStyle(tabLabel).textOverflow==="ellipsis" && tabLabel.scrollWidth>tabLabel.clientWidth,
+                  "rename updates the heading and tab, and long tab labels truncate visually while keeping their full value");
+            selected().dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true}));
+            check(rename.open && rename.querySelector("input").value===longName,"F2 shows the full dashboard name");
+            rename.querySelector("[data-board-rename-cancel]").click();
+            const earlierTabs=tabNav.querySelector("[data-board-tabs-previous]");
+            const laterTabs=tabNav.querySelector("[data-board-tabs-next]");
+            check(earlierTabs.hidden && laterTabs.hidden,"tabs that fit need no scrolling buttons");
+            tabNav.style.inlineSize="210px";
+            resizeObservers.get(tabNav)();
+            tabs.scrollLeft=0;
+            tabs.dispatchEvent(new Event("scroll"));
+            check(getComputedStyle(tabs).scrollbarWidth==="none" && [earlierTabs,laterTabs].every(button=>
+                    !button.hidden && button.offsetWidth===button.offsetHeight && button.querySelector("svg")) &&
+                  earlierTabs.getAttribute("aria-disabled")==="true" && laterTabs.getAttribute("aria-disabled")==="false",
+                  "overflowing tabs use square arrow buttons with no visible scrollbar");
+            const wheel=new WheelEvent("wheel",{deltaY:1000,cancelable:true});
+            tabs.dispatchEvent(wheel);
+            tabs.dispatchEvent(new Event("scroll"));
+            check(wheel.defaultPrevented && tabs.scrollLeft>0 && laterTabs.getAttribute("aria-disabled")==="true",
+                  "the wheel scrolls the tab list until it reaches the end");
+            const endWheel=new WheelEvent("wheel",{deltaY:100,cancelable:true});
+            tabs.dispatchEvent(endWheel);
+            check(!endWheel.defaultPrevented,"the tab strip releases the wheel at the edge");
+            const rangeEnd=tabs.scrollLeft;
+            const scrollTabsTo=tabs.scrollTo;
+            let arrowScroll;
+            tabs.scrollTo=function(options) {
+              arrowScroll=options;
+              scrollTabsTo.call(this,{...options,behavior:"instant"});
+            };
+            earlierTabs.click();
+            tabs.scrollTo=scrollTabsTo;
+            check(tabs.scrollLeft<rangeEnd && arrowScroll?.behavior===(resizeReduced ? "instant" : "smooth"),
+                  "the earlier button reveals previous tabs with the appropriate motion preference");
+            earlierTabs.focus({preventScroll:true});
+            tabNav.style.inlineSize="";
+            resizeObservers.get(tabNav)();
+            check(earlierTabs.hidden && laterTabs.hidden && document.activeElement===selected(),
+                  "when the tabs fit again, the selected tab keeps keyboard focus");
+            operations.click();
+            await tick();
+            check(saveBoard.disabled,"draft toolbar state belongs to the selected dashboard");
+            tabs.lastElementChild.click();
+            await tick();
+            check(!saveBoard.disabled && document.querySelectorAll(".inv-dashboard-tile").length===2,"returning restores the unsaved draft");
+            failSave=true;
+            saveBoard.click();
+            await tick();
+            check(!saveBoard.disabled && dashboardPanel.textContent.includes("Fixture save failed"),"failed save keeps the draft available");
+            failSave=false;
+            saveBoard.click();
+            await tick();
+            const [moved,removed,renamed]=saves.at(-1);
+            check(saveBoard.disabled && !refresh.disabled && moved.action==="layout" && moved.tileId===7 && moved.beforeTileId===null &&
+                  moved.columnSpan===2 && moved.rowSpan===2 && removed.action==="remove" && removed.tileId===8 &&
+                  renamed.action==="rename_tile" && renamed.tileId===7 && renamed.title===renamedTitle &&
+                  boardTiles.querySelector('[data-board-tile-title="7"]').textContent.trim()===renamedTitle &&
+                  document.querySelectorAll(".inv-dashboard-tile").length===2,
+                  "one Save persists the layout, removal and renamed visualization in order");
+            check(!dashboardPanel.querySelector("[data-board-status]").textContent.trim(),
+                  "successful saving clears the dashboard status above the cards");
+            pendingPins=[{id:"draft-apex-123",turnId:"TURN",title:"From another page",presentation:"pie",result}];
+            for(let attempt=0;attempt<2;attempt++) {
+              operations.click();
+              await tick();
+              tabs.lastElementChild.click();
+              await tick();
+              check(!saveBoard.disabled && !refresh.disabled && document.querySelectorAll('[data-board-tile-menu="draft-apex-123"]').length===1,
+                    "a cross-page pin becomes one pending operation after repeated cached reads");
+            }
+            pendingPins=[];
+            operations.click();
+            await tick();
+            tabs.lastElementChild.click();
+            await tick();
+            check(saveBoard.disabled && !refresh.disabled && !dashboardPanel.textContent.includes("From another page"),
+                  "a consumed cross-page pin clears stale draft state on the next cached read");
+            title.click();
+            openDelete.click();
+            const deleteDialog=document.querySelector("[data-board-delete-dialog]");
+            const cancelDelete=deleteDialog.querySelector("[data-board-delete-cancel]");
+            const confirmDelete=deleteDialog.querySelector("[data-board-delete-confirm]");
+            check(deleteDialog.open && deleteDialog.textContent.includes(longName) && document.activeElement===cancelDelete,
+                  "deletion names the selected board and initially focuses Cancel");
+            cancelDelete.click();
+            check(!deleteDialog.open && rename.open && deletes.length===0 && selected().textContent===longName,
+                  "canceling returns to Rename without deleting");
+            openDelete.click();
+            failDelete=true;
+            confirmDelete.click();
+            await tick();
+            check(deleteDialog.open && !confirmDelete.disabled && deleteDialog.textContent.includes("Fixture delete failed") &&
+                  selected().textContent===longName,"a failed deletion keeps the board and allows retry");
+            failDelete=false;
+            confirmDelete.click();
+            confirmDelete.click();
+            await tick();
+            check(!deleteDialog.open && !rename.open && deletes.join(",")==="2,2" && tabs.children.length===1 &&
+                  selected().textContent==="Operations" && location.hash==="#dashboard-1",
+                  "confirmed deletion removes the selected board once and selects the remaining board");
+            title.click();
+            openDelete.click();
+            confirmDelete.click();
+            await tick();
+            check(tabNav.hidden && tabs.children.length===0 && title.disabled && !location.hash &&
+                  dashboardPanel.textContent.includes("Create a dashboard"),"deleting the last board restores the empty state");
+            document.body.dataset.outcome="pass";
+          } catch(e) { document.body.dataset.outcome=e.message; }
+        }, 40);
+        """
+        markup = query_launcher_markup() + """
+          <style>.u-VisuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }</style>
+          <section id="inv-dashboard-test-region" class="t-Region">
+            <header class="t-Region-header"><h1>Dashboards</h1><div class="t-Region-headerItems--buttons"></div></header>
+          </section>
+          <footer id="t_Footer" style="position:fixed;inset:auto 0 0;height:36px"></footer>
+        """
+        for reduced_motion in (False, True):
+            with self.subTest(reduced_motion=reduced_motion):
+                self.run_controls(("00015",), script, markup, reduced_motion=reduced_motion)
+
+    def test_dashboard_only_scrolls_inside_the_grid_with_apex_padding(self):
+        harness = """
+        const board = document.querySelector("[data-dashboard-page]");
+        document.querySelector(".t-Region-body").append(board);
+        const tiles = Array.from({length:12}, (_, index) => ({
+          id:index+1, title:"Execution count " + index, presentation:"total",
+          result:{status:"ok", filters:{metric:"executions"}, rows:[{group:"Total", value:10}]}
+        }));
+        window.apex = {server:{process:async (name, data) => {
+          if (name!=="MANAGE_INV_DASHBOARDS") throw Error(name);
+          if (data.x01==="list") return {dashboards:[{id:1,name:"Operations"},{id:2,name:"Quality"}]};
+          if (data.x01==="read") return {id:1,name:"Operations",tiles};
+          throw Error("Unexpected request");
+        }}};
+        setTimeout(() => {
+          try {
+            const page = document.scrollingElement;
+            const grid = document.querySelector("#inv-dashboard-panel");
+            const tilesGrid = document.querySelector("[data-board-tiles]");
+            const tabs = document.querySelector("[data-board-tabs]").parentElement;
+            const footer = document.querySelector("#t_Footer");
+            const main = document.querySelector(".t-Body-main");
+            const content = document.querySelector(".t-Body-contentInner");
+            const region = document.querySelector(".t-Region");
+            const header = region.querySelector(".t-Region-header");
+            const check = (condition, message) => { if (!condition) throw Error(message); };
+            function checkLayout() {
+              check(page.scrollHeight<=page.clientHeight+1, "APEX padding must not create a second scrollbar");
+              check(grid.clientHeight>0 && grid.scrollHeight>grid.clientHeight, "the dashboard grid remains scrollable");
+              const tabBox = tabs.getBoundingClientRect();
+              const panelBox = grid.getBoundingClientRect();
+              const mainBox = main.getBoundingClientRect();
+              const contentBox = content.getBoundingClientRect();
+              const headerBox = header.getBoundingClientRect();
+              const title = document.querySelector(".t-Region-title .inv-dashboard-title-button > span");
+              const tile = tilesGrid.querySelector(".inv-dashboard-tile");
+              check(title.getBoundingClientRect().left===tile.getBoundingClientRect().left,
+                    "the dashboard title aligns with the first visualization");
+              const footerGap = footer.getBoundingClientRect().top - tabBox.bottom;
+              check(footerGap<=0 && footerGap>=-1,
+                    "the dashboard tabs sit directly against the footer");
+              check(tabBox.left===mainBox.left && tabBox.right===mainBox.right &&
+                    tabs.querySelector("[role=tablist]").getBoundingClientRect().right===mainBox.right &&
+                    page.scrollWidth===page.clientWidth,
+                    "the tab bar and list span the full main area without horizontal page scrolling");
+              const frameStyle = getComputedStyle(region);
+              check(headerBox.left-contentBox.left===17 && contentBox.right-headerBox.right===17 &&
+                    frameStyle.borderTopLeftRadius==="12px" && frameStyle.borderTopRightRadius==="12px",
+                    "the header keeps the inset and rounded top corners of the report");
+              const [firstTab, secondTab] = tabs.querySelectorAll('[role="tab"]');
+              check(Math.abs(firstTab.getBoundingClientRect().left-tabBox.left)<=1,
+                    "the first tab starts at the content edge");
+              const divider = getComputedStyle(secondTab);
+              check(firstTab.getBoundingClientRect().right===secondTab.getBoundingClientRect().left &&
+                    parseFloat(divider.borderInlineStartWidth)>0 && divider.borderInlineStartColor==="rgb(203, 197, 191)",
+                    "adjacent tabs meet at a gray divider");
+              check(panelBox.right===headerBox.right && panelBox.right-tilesGrid.getBoundingClientRect().right>=16,
+                    "the scrollbar is at the content edge with space beside the cards");
+              grid.scrollTop = 100;
+              check(grid.scrollTop>0 && page.scrollTop===0 && tabs.getBoundingClientRect().top===tabBox.top &&
+                    tabs.getBoundingClientRect().bottom<=footer.getBoundingClientRect().top+1,
+                    "scrolling the grid keeps the tabs and page in place");
+            }
+            checkLayout();
+            content.style.maxInlineSize = "calc(100% - 6rem)";
+            document.querySelector("#t_Header").style.blockSize = "calc(100dvh - 315px)";
+            window.dispatchEvent(new Event("resize"));
+            checkLayout();
+            document.body.dataset.outcome = "pass";
+          } catch (error) { document.body.dataset.outcome = error.message; }
+        }, 30);
+        """
+        chrome = """
+          <style>
+            body { margin: 0; }
+            #t_Header { block-size: 60px; }
+            .t-Body-main { padding-block-end: 44px; }
+            .t-Body-contentInner, .t-Region-body { padding: 16px; }
+            .t-Body-contentInner { box-sizing: border-box; margin-inline: auto; }
+            .t-Region { border: 1px solid; margin-block-end: 16px; }
+            .t-Region-header { block-size: 56px; }
+            .t-Region-headerItems--title { padding-inline-start: 12px; }
+            .t-Region-title { margin: 0; }
+            .u-VisuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+            #t_Footer { position: fixed; inset: auto 0 0; block-size: 40px; }
+          </style>
+          <header id="t_Header"></header>
+          <div class="t-Body-main">
+            <main><div class="t-Body-contentInner">
+              <section class="t-Region">
+                <header class="t-Region-header">
+                  <div class="t-Region-headerItems--title"><h1 class="t-Region-title">Dashboards</h1></div>
+                </header>
+                <div class="t-Region-body"></div>
+              </section>
+            </div></main>
+          </div>
+          <footer id="t_Footer"></footer>
+        """
+        self.run_controls(("00015",), harness, chrome + query_launcher_markup())
+
+    def test_dashboard_drops_visualization_into_empty_cell(self):
+        script = """
+        const dashboard=document.querySelector("[data-dashboard-page]");
+        document.querySelector(".t-Region").append(dashboard);
+        const tiles=[{id:1,title:"Executions by status"},{id:2,title:"Completed executions"},{id:3,title:"Last 30 days"}];
+        const requests=[];
+        window.apex={server:{process:async(name,data)=>{
+          if(name!=="MANAGE_INV_DASHBOARDS") throw Error("Unexpected request");
+          if(data.x01==="list") return {dashboards:[{id:1,name:"Operations"}]};
+          if(data.x01==="read") return {id:1,name:"Operations",tiles};
+          if(data.x01==="save") {
+            const [operation]=data.f01.map(JSON.parse);
+            requests.push(operation);
+            const {gridColumn,gridRow}=operation;
+            Object.assign(tiles.find(tile=>tile.id===operation.tileId),{gridColumn,gridRow});
+            return {saved:true};
+          }
+          throw Error("Unexpected dashboard action");
+        }}};
+        setTimeout(async()=>{
+          try {
+            const check=(condition,message)=>{if(!condition) throw Error(message);};
+            const card=id=>dashboard.querySelector(`[data-board-tile-id="${id}"]`);
+            const handle=card(3).querySelector("[data-board-tile-move]");
+            const save=document.querySelector("[data-board-save]");
+            check(card(2).dataset.gridColumn==="2" && card(3).dataset.gridColumn==="3" && save.disabled,
+                  "legacy tiles fill the first row and start with no draft");
+            const center=node=>{
+              const rect=node.getBoundingClientRect();
+              return [rect.left+rect.width/2,rect.top+rect.height/2];
+            };
+            const pointer=(type,[clientX,clientY])=>handle.dispatchEvent(new PointerEvent(type,
+              {pointerId:1,button:0,isPrimary:true,clientX,clientY,bubbles:true}));
+            handle.setPointerCapture=()=>{};
+            const origin=center(handle);
+            pointer("pointerdown",origin);
+            pointer("pointermove",[origin[0]-10,origin[1]]);
+            const guide=dashboard.querySelector('[data-board-drop-column="2"][data-board-drop-row="2"]');
+            check(guide,"dragging reveals an actual cell in the empty second row under the middle card");
+            const destination=center(guide);
+            pointer("pointermove",destination);
+            check(guide.hasAttribute("data-drop"),"the free slot under the middle card is targeted");
+            pointer("pointerup",destination);
+            const middle=card(2).getBoundingClientRect(), moved=card(3).getBoundingClientRect();
+            check(!save.disabled && !requests.length && card(3).dataset.gridRow==="2" && card(3).dataset.gridColumn==="2" &&
+                  Math.abs(middle.left-moved.left)<1 && moved.top>middle.bottom,
+                  "dropping puts the card below the middle card with a visual gap above");
+            save.click();
+            await new Promise(resolve=>setTimeout(resolve,0));
+            check(save.disabled && requests.length===1 && requests[0].action==="layout" && requests[0].tileId===3 &&
+                  requests[0].gridColumn===2 && requests[0].gridRow===2 && card(3).dataset.gridColumn==="2" && card(3).dataset.gridRow==="2",
+                  "Save sends the coordinates and the cached response restores them");
+            card(3).querySelector("[data-board-tile-move]").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true}));
+            check(!save.disabled && card(3).dataset.gridColumn==="2" && card(3).dataset.gridRow==="3",
+                  "the keyboard can place the card in the next empty row");
+            document.body.dataset.outcome="pass";
+          } catch(e) { document.body.dataset.outcome=e.message; }
+        }, 40);
+        """
+        self.run_controls(("00015",), script, query_launcher_markup() + """
+          <section class="t-Region">
+            <header class="t-Region-header"><h1>Dashboards</h1></header>
+          </section>
+        """)
+
+    def test_query_agent_launcher_opens_on_settings_and_restores_focus(self):
+        script = """
+        const requests=[];
+        let answer;
+        let stored=[];
+        window.apex={server:{process:(name,data)=>{
+          if(name==="RESTORE_QUERY_CONVERSATION") return Promise.resolve({conversationId:"first",
+            conversations:[{id:"first",title:"Earlier conversation"}],turns:stored});
+          requests.push({name,data});
+          return new Promise(resolve=>{answer=result=>{
+            if(name==="ASK_QUERY_AGENT" && result.status==="ok") stored=[...stored,{question:data.x01,result}];
+            resolve(result);
+          };});
+        }}};
+        setTimeout(async()=>{
+          try {
+            const check=(condition,message)=>{if(!condition) throw Error(message);};
+            const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+            const launcher=document.querySelector(".inv-query-launcher");
+            const dialog=document.querySelector("#inv-query-dialog");
+            const header=document.querySelector("#t_Header");
+            const footer=document.querySelector("#t_Footer");
+            const main=document.querySelector("#t_Body_main");
+            const question=dialog.querySelector("textarea");
+            const send=dialog.querySelector("[data-query-send]");
+            const heading=dialog.querySelector("h2");
+            const create=dialog.querySelector("[data-query-create]");
+            const sessions=dialog.querySelector("#inv-query-conversations");
+            const sessionsToggle=dialog.querySelector("[data-query-sessions]");
+            const close=dialog.querySelector("[data-query-close]");
+            const expand=dialog.querySelector("[data-query-expand]");
+            const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
+            const opacityMotion=()=>dialog.getAnimations().find(animation=>animation.transitionProperty==="opacity");
+            check(!launcher.hidden && launcher.getBoundingClientRect().bottom<=(footer.getBoundingClientRect().top),
+                  "launcher stays above the footer");
+            launcher.click();
+            check(dialog.open && document.activeElement===question && !requests.length &&
+                  getComputedStyle(launcher).visibility==="hidden",
+                  "opening hides the launcher and focuses the question without a provider request");
+            check(reduced ? !opacityMotion() : opacityMotion()?.effect.getTiming().duration===250,
+                  "opening uses the expected motion preference");
+            dialog.getAnimations().forEach(animation=>animation.finish());
+            await tick();
+            const bounds=dialog.getBoundingClientRect();
+            const input=question.getBoundingClientRect();
+            const icon=send.getBoundingClientRect();
+            const field=question.parentElement.getBoundingClientRect();
+            check(heading.textContent.trim()==="AI Assistant" && heading.previousElementSibling===sessionsToggle &&
+                  sessionsToggle.classList.contains("t-Button--headerTree") &&
+                  sessionsToggle.querySelector(".t-Header-controlsIcon[aria-hidden=true]") && expand.nextElementSibling===close &&
+                  expand.getBoundingClientRect().right<close.getBoundingClientRect().left &&
+                  create.closest("details"),"conversations open from the title area and Minimize is on the far right");
+            const assistantHeader=getComputedStyle(heading.closest("header"));
+            const menuLines=getComputedStyle(sessionsToggle.querySelector(".t-Header-controlsIcon"),"::before");
+            check(assistantHeader.backgroundColor==="rgb(247, 245, 243)" && getComputedStyle(heading).color==="rgb(41, 39, 36)" &&
+                  getComputedStyle(dialog).backgroundColor==="rgb(255, 255, 255)" &&
+                  getComputedStyle(sessionsToggle).backgroundColor==="rgba(0, 0, 0, 0)" &&
+                  menuLines.width==="12px" && menuLines.backgroundColor==="rgb(41, 39, 36)",
+                  "the assistant uses a soft gray header, white canvas and dark native navigation icon");
+            check(bounds.top>=header.getBoundingClientRect().bottom &&
+                  bounds.top-header.getBoundingClientRect().bottom<=24 &&
+                  footer.getBoundingClientRect().top-bounds.bottom>=0 &&
+                  footer.getBoundingClientRect().top-bounds.bottom<=24,
+                  "the drawer spans the height between header and footer");
+            check(bounds.bottom-field.bottom<=54 && icon.top>field.top && icon.bottom<field.bottom &&
+                  icon.left>input.right && icon.right<field.right && send.querySelector("svg") &&
+                  !send.textContent.trim() && question.getAttribute("aria-label")==="Question" && !question.labels.length &&
+                  question.placeholder==="Ask a question…" && question.getAttribute("aria-describedby")==="inv-query-limit" &&
+                  !dialog.querySelector("#inv-query-chat-privacy"),
+                  "the composer is at the bottom with its icon to the right of the text and inside the field");
+            check(!dialog.querySelector("#inv-query-count") && dialog.querySelector("#inv-query-limit").classList.contains("u-VisuallyHidden"),
+                  "the question limit is available to assistive technology without a visual counter");
+            const resizeQuestion=rows=>{
+              question.value=Array.from({length:rows},()=>"Line").join("\\n");
+              question.dispatchEvent(new Event("input"));
+              return question.clientHeight;
+            };
+            const three=resizeQuestion(3);
+            const five=resizeQuestion(5);
+            check(three>input.height && five>three && question.scrollHeight<=five+1 &&
+                  resizeQuestion(7)===five && question.scrollHeight>five,
+                  "the composer grows to five rows before the scrollbar to the left of Send is needed");
+            question.value="x".repeat(question.maxLength+1);
+            question.dispatchEvent(new Event("input"));
+            send.click();
+            check(question.maxLength===500 && send.disabled && !requests.length &&
+                  dialog.querySelector(".inv-query-composer [role=status]").textContent.includes("500"),
+                  "the limit guards against a programmatically oversized question");
+            expand.click();
+            dialog.getAnimations().forEach(animation=>animation.finish());
+            const expanded=dialog.getBoundingClientRect();
+            const expandedStyle=getComputedStyle(dialog);
+            const rootWidth=document.documentElement.clientWidth;
+            const mainLeft=main.getBoundingClientRect().left;
+            const gutter=Math.max(16,(rootWidth-mainLeft-1504)/2);
+            check(Math.abs(expanded.left-mainLeft-gutter)<=1 &&
+                  Math.abs(expanded.top-header.getBoundingClientRect().bottom-16)<=1 &&
+                  Math.abs(expanded.bottom-footer.getBoundingClientRect().top)<=1 &&
+                  Math.abs(rootWidth-expanded.right-gutter)<=1 &&
+                  expandedStyle.borderTopWidth==="1px" && expandedStyle.borderTopLeftRadius==="12px" &&
+                  expandedStyle.borderTopRightRadius==="12px" &&
+                  expandedStyle.boxShadow==="none" &&
+                  expanded.width>bounds.width && expand.getAttribute("aria-label")==="Restore side panel" &&
+                  !sessions.hidden && sessions.getBoundingClientRect().right<=dialog.querySelector(".inv-query-chat").getBoundingClientRect().left,
+                  "maximizing matches the inset content width and rounded top corners");
+            const workspace=sessions.parentElement;
+            const finishSessions=()=>{
+              getComputedStyle(sessions).opacity;
+              [...sessions.getAnimations(), ...workspace.getAnimations()].forEach(animation=>animation.finish());
+            };
+            const sidebarMotion=()=>sessions.getAnimations().find(animation=>animation.transitionProperty==="translate");
+            finishSessions();
+            sessionsToggle.click();
+            check(sessions.hidden && sessions.inert && sessionsToggle.getAttribute("aria-expanded")==="false" &&
+                  (reduced ? !sidebarMotion() : sidebarMotion()?.effect.getTiming().duration===350),
+                  "collapsing conversations animates the exit and immediately removes inactive controls from keyboard navigation");
+            finishSessions();
+            sessionsToggle.click();
+            check(!sessions.hidden && !sessions.inert && sessionsToggle.getAttribute("aria-expanded")==="true" &&
+                  (reduced ? !sidebarMotion() : sidebarMotion()?.effect.getTiming().duration===400),
+                  "expanding conversations restores access and respects the motion preference");
+            finishSessions();
+            question.click();
+            check(dialog.open && !sessions.hidden && sessionsToggle.getAttribute("aria-expanded")==="true",
+                  "clicking the composer keeps conversations open in the maximized assistant");
+            expand.click();
+            dialog.getAnimations().forEach(animation=>animation.finish());
+            check(Math.abs(dialog.getBoundingClientRect().width-bounds.width)<1 && sessions.hidden,
+                  "restoring maximized chat returns it to the side panel");
+            sessionsToggle.click();
+            const conversationsHeading=sessions.querySelector("h3");
+            check(getComputedStyle(sessions).backgroundColor===getComputedStyle(dialog).backgroundColor &&
+                  getComputedStyle(sessions).color===assistantHeader.color &&
+                  parseFloat(getComputedStyle(heading).fontSize)>parseFloat(getComputedStyle(conversationsHeading).fontSize),
+                  "conversations share the white chat surface and keep the title hierarchy");
+            conversationsHeading.click();
+            check(!sessions.hidden,"clicking inside conversations keeps the sidebar open");
+            question.click();
+            check(sessions.hidden && sessions.inert && dialog.open && sessionsToggle.getAttribute("aria-expanded")==="false",
+                  "clicking the composer collapses conversations and leaves the chat open");
+            sessionsToggle.click();
+            dialog.dispatchEvent(new PointerEvent("pointerdown",{clientX:0,clientY:0}));
+            dialog.dispatchEvent(new MouseEvent("click",{clientX:0,clientY:0}));
+            check(sessions.hidden && dialog.open,"the backdrop dismisses conversations before the assistant");
+            question.value="How many executions completed?";
+            question.dispatchEvent(new Event("input"));
+            send.click();
+            const outgoing=dialog.querySelector(".inv-query-question");
+            const typing=dialog.querySelector(".inv-query-typing");
+            check(requests.length===1 && requests[0].name==="ASK_QUERY_AGENT" &&
+                  requests[0].data.x01===outgoing.textContent && question.value==="" && send.disabled && create.disabled,
+                  "the floating chat uses the application query callback");
+            check(typing.querySelectorAll("i").length===3 && !dialog.querySelector(".inv-query-answer"),
+                  "the question appears immediately with a pending indicator");
+            check(reduced ? !outgoing.getAnimations().length && !typing.querySelector("i").getAnimations().length :
+                  outgoing.getAnimations().some(animation=>animation.effect.getTiming().duration===500) &&
+                  typing.querySelector("i").getAnimations()[0]?.effect.getTiming().duration===1200,
+                  "messages and typing dots preserve the reference motion and reduced-motion fallback");
+            close.click();
+            check(reduced ? !dialog.open : dialog.open && opacityMotion()?.effect.getTiming().duration===150,
+                  "exit keeps the dialog open for its transition unless motion is reduced");
+            dialog.getAnimations().forEach(animation=>animation.finish());
+            await tick();
+            check(!dialog.open && document.activeElement===launcher && getComputedStyle(launcher).visibility==="visible",
+                  "closing restores the launcher and returns focus to it");
+            answer({status:"ok",sql:"select count(*) from inv_ai_monitoring",filters:{metric:"executions",dimension:"none"},rows:[{value:8}]});
+            await tick();
+            check(document.activeElement===launcher,"a late response leaves focus on the closed launcher");
+            launcher.click();
+            check(dialog.open && dialog.querySelector(".inv-query-answer strong").textContent==="8" &&
+                  getComputedStyle(dialog.querySelector(".inv-query-total")).textAlign==="center" &&
+                  !dialog.querySelector(".inv-query-typing") && !dialog.querySelector("[role=status]").textContent,
+                  "reopening preserves the reply without a separate success message");
+            dialog.getAnimations().forEach(animation=>animation.finish());
+            dialog.dispatchEvent(new PointerEvent("pointerdown",{clientX:0,clientY:0}));
+            dialog.dispatchEvent(new MouseEvent("click",{clientX:0,clientY:0}));
+            dialog.getAnimations().forEach(animation=>animation.finish());
+            await tick();
+            check(!dialog.open && dialog.querySelector(".inv-query-answer strong").textContent==="8",
+                  "clicking outside minimizes without clearing the conversation");
+            stored=[...stored,{question:"Question from another window",result:{status:"ok",
+              filters:{metric:"executions",dimension:"none"},rows:[{value:2}]}}];
+            launcher.click();
+            await tick();
+            check(dialog.querySelector(".inv-query-turn:last-child .inv-query-question").textContent==="Question from another window",
+                  "reopening refreshes turns saved by another window in the same session");
+            [...dialog.querySelectorAll(".inv-query-result-heading button")].find(button=>button.textContent==="SQL").click();
+            const sql=document.querySelector("#inv-query-sql-dialog");
+            const sqlOpacity=()=>sql.getAnimations().find(animation=>animation.transitionProperty==="opacity");
+            check(sql.open && (reduced ? !sqlOpacity() : sqlOpacity()?.effect.getTiming().duration===250),
+                  "the SQL modal opens with the requested motion preference");
+            sql.getAnimations().forEach(animation=>animation.finish());
+            sql.dispatchEvent(new Event("cancel",{cancelable:true}));
+            check(reduced ? !sql.open : sql.open && sqlOpacity()?.effect.getTiming().duration===150,
+                  "Escape closes the SQL window with the same smooth exit as the X");
+            sql.getAnimations().forEach(animation=>animation.finish());
+            await tick();
+            check(!sql.open && dialog.open,"closing the SQL window leaves the assistant open");
+            dialog.getAnimations().forEach(animation=>animation.finish());
+            const cancel=new Event("cancel",{cancelable:true});
+            dialog.dispatchEvent(cancel);
+            check(cancel.defaultPrevented && (reduced ? !dialog.open : dialog.dataset.motion==="closing"),
+                  "Escape uses the same close transition");
+            dialog.getAnimations().forEach(animation=>animation.finish());
+            await tick();
+            check(!dialog.open && !dialog.hasAttribute("data-motion") && document.activeElement===launcher,
+                  "closing resets the motion state");
+            document.body.dataset.outcome="pass";
+          } catch(e) { document.body.dataset.outcome=e.message; }
+        }, 40);
+        """
+        chrome = ('<header id="t_Header" style="position:fixed;inset:0 0 auto;height:64px"></header>'
+                  '<main id="t_Body_main" style="margin-left:196px"></main>'
+                  '<footer id="t_Footer" style="position:fixed;inset:auto 0 0;height:50px"></footer>')
+        for reduced_motion in (False, True):
+            with self.subTest(reduced_motion=reduced_motion):
+                self.run_controls(("00010",), script, chrome + query_launcher_markup(), reduced_motion=reduced_motion)
+
+    def test_query_agent_preserves_its_view_across_a_page_reload(self):
+        harness = """
+        const restoreRequests = [];
+        const draft = "  Una pregunta sin enviar.\\nCon dos líneas.  ";
+        window.apex = {server:{process:async (name, data) => {
+          if (name!=="RESTORE_QUERY_CONVERSATION") throw Error(name);
+          restoreRequests.push(data.x01);
+          return {conversationId:data.x01 || "recent", maxQuestionChars:history.state?.proofPhase ? 10 : 750, turns:[], conversations:[
+            {id:"recent", title:"Recent conversation"}, {id:"older", title:"Earlier conversation"}
+          ]};
+        }}};
+        setTimeout(async () => {
+          try {
+            const check = (condition, message) => { if (!condition) throw Error(message); };
+            const tick = () => new Promise(resolve => setTimeout(resolve,0));
+            const dialog = document.querySelector("#inv-query-dialog");
+            const launcher = document.querySelector(".inv-query-launcher");
+            const conversations = dialog.querySelector("#inv-query-conversations");
+            const expand = dialog.querySelector("[data-query-expand]");
+            const toggle = dialog.querySelector("[data-query-sessions]");
+            const question = dialog.querySelector("textarea");
+            const send = dialog.querySelector("[data-query-send]");
+            const phase = history.state?.proofPhase;
+            if (!phase) {
+              check(!dialog.open, "a new page starts with the assistant minimized");
+              launcher.click();
+              expand.click();
+              await tick();
+              conversations.querySelector('[data-conversation-id="older"]').click();
+              await tick();
+              toggle.click();
+              check(question.maxLength===750,"the composer uses the configured maximum");
+              question.value=draft;
+              question.dispatchEvent(new Event("input"));
+              history.replaceState({...history.state, proofPhase:"expanded"}, "");
+              location.reload();
+              return;
+            }
+            if (phase==="expanded") {
+              check(dialog.open && dialog.dataset.layout==="expanded" && conversations.hidden &&
+                    expand.getAttribute("aria-label")==="Restore side panel" &&
+                    restoreRequests[0]==="older" &&
+                    conversations.querySelector('[data-conversation-id="older"][aria-current=true]'),
+                    "reload restores the maximized chat, collapsed history and selected conversation");
+              check(question.value===draft && question.maxLength===10 && send.disabled &&
+                    question.getAttribute("aria-invalid")==="true",
+                    "reload preserves the full unsent draft and blocks sending when the configured limit shrank");
+              question.value="Short";
+              question.dispatchEvent(new Event("input"));
+              check(!send.disabled && !question.hasAttribute("aria-invalid"),"editing to fit the new limit enables Send");
+              expand.click();
+              toggle.click();
+              history.replaceState({...history.state, proofPhase:"compact"}, "");
+              location.reload();
+              return;
+            }
+            if (phase==="compact") {
+              check(dialog.open && !dialog.dataset.layout && !conversations.hidden && question.value==="Short" &&
+                    expand.getAttribute("aria-label")==="Maximize AI Assistant",
+                    "reload also restores the side panel with its history open");
+              dialog.querySelector("[data-query-close]").click();
+              history.replaceState({...history.state, proofPhase:"minimized"}, "");
+              location.reload();
+              return;
+            }
+            check(!dialog.open && !restoreRequests.length, "reload leaves a minimized assistant closed");
+            document.body.dataset.outcome = "pass";
+          } catch (error) { document.body.dataset.outcome = error.message; }
+        }, 30);
+        """
+        self.run_controls((), harness, query_launcher_markup(), reduced_motion=True)
+
     def test_inset_control_focus_uses_the_label_instead_of_an_inner_border(self):
         harness = """
         setTimeout(()=>{try {
@@ -1245,7 +2669,7 @@ class ApexControlsTest(unittest.TestCase):
                 css = re.search(r"```css\n(.*?)\n\s*```", source, re.S)[1]
                 region = f'<style>{css}</style><div class="t-Region inv-pdf-review">{region}</div>'
             regions.append(region)
-        code = "\n".join((FILES / filename).read_text(encoding="utf8") for filename in ("invoice-editor.js", "invoice-monitor.js"))
+        code = "\n".join((FILES / filename).read_text(encoding="utf8") for filename in ("invoice-editor.js", "invoice-monitor.js", "invoice-assistant.js"))
         catalog = json.loads((ROOT / "source/invoice-catalog.json").read_text(encoding="utf8"))
         styles = (FILES / "invoice.css").read_text(encoding="utf8")
         html = "<!doctype html><meta charset=utf-8><style>" + styles + "</style><body>" + global_markup() + markup + "".join(regions)

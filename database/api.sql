@@ -259,6 +259,7 @@ end;
 /
 create or replace package inv_ui authid definer as
  function permitted(p_level varchar2) return number;
+ procedure require_permission(p_level varchar2);
  procedure save_template(p_definition clob,p_id out number);
  procedure save_template(p_definition clob,p_id out number,p_previous_id number);
  procedure approve(p_result number,p_last_review number,p_value varchar2,p_reason varchar2);
@@ -271,7 +272,7 @@ end;
 create or replace package body inv_ui as
  function permitted(p_level varchar2) return number is v number;
  begin
-  select count(*) into v from inv_operator where username=upper(sys_context('APEX$SESSION','APP_USER'))
+  select count(*) into v from inv_operator where username=upper(sys_context('APEX$SESSION','APP_USER')) and active='Y'
    and sys_context('APEX$SESSION','APP_ID')='100'
    and (permission='ADMIN' or permission=p_level); return v;
  end;

@@ -1,6 +1,118 @@
 create table if not exists inv_operator (
  username varchar2(255) primary key, permission varchar2(10) not null check(permission in ('ADMIN','REVIEW')),
+ active char(1) default 'Y' not null constraint inv_operator_active_ck check(active in ('Y','N')),
  check(username=upper(username))
+)
+/
+declare
+ n number;
+begin
+ select count(*) into n from user_tab_columns where table_name='INV_OPERATOR' and column_name='ACTIVE';
+ if n=0 then
+  execute immediate q'~alter table inv_operator add (
+   active char(1) default 'Y' not null constraint inv_operator_active_ck check(active in ('Y','N')))~';
+ end if;
+end;
+/
+create table if not exists inv_query_setting (
+ id number primary key check(id=1),
+ enabled char(1) default 'N' not null check(enabled in ('Y','N')),
+ instructions varchar2(2000 char),
+ max_question_chars number default 500 not null constraint inv_query_setting_max_chars_ck
+  check(max_question_chars=trunc(max_question_chars) and max_question_chars between 1 and 1000),
+ updated_at timestamp with time zone default systimestamp not null
+)
+/
+declare
+ n number;
+begin
+ select count(*) into n from user_tab_columns where table_name='INV_QUERY_SETTING' and column_name='MAX_QUESTION_CHARS';
+ if n=0 then
+  execute immediate 'alter table inv_query_setting add (
+   max_question_chars number default 500 not null constraint inv_query_setting_max_chars_ck
+    check(max_question_chars=trunc(max_question_chars) and max_question_chars between 1 and 1000))';
+ end if;
+end;
+/
+create table if not exists inv_query_memory (
+ username varchar2(255) not null references inv_operator on delete cascade,
+ app_session varchar2(40) not null,
+ permission varchar2(10) not null check(permission in ('ADMIN','REVIEW')),
+ filters varchar2(500 char) not null check(filters is json strict with unique keys),
+ revision number default 0 not null,
+ updated_at timestamp with time zone default systimestamp not null,
+ primary key(username,app_session)
+)
+/
+create index if not exists inv_query_memory_date_ix on inv_query_memory(updated_at)
+/
+create table if not exists inv_dashboard (
+ dashboard_id number generated always as identity primary key,
+ owner_username varchar2(255) not null references inv_operator on delete cascade,
+ name varchar2(100 char) not null,
+ created_at timestamp with time zone default systimestamp not null,
+ updated_at timestamp with time zone default systimestamp not null
+)
+/
+create unique index if not exists inv_dashboard_owner_name_uq on inv_dashboard(owner_username,upper(trim(name)))
+/
+create table if not exists inv_dashboard_tile (
+ tile_id number generated always as identity primary key,
+ dashboard_id number not null references inv_dashboard on delete cascade,
+ title varchar2(100 char) not null,
+ presentation varchar2(5) not null check(presentation in ('bar','pie','table','total')),
+ captured_permission varchar2(10) not null check(captured_permission in ('ADMIN','REVIEW')),
+ filters varchar2(500 char) not null check(filters is json strict with unique keys),
+ display_order number check(display_order>0 and display_order=trunc(display_order)),
+ column_span number default 1 not null check(column_span in (1,2)),
+ row_span number default 1 not null check(row_span in (1,2)),
+ grid_column number,
+ grid_row number,
+ created_at timestamp with time zone default systimestamp not null,
+ constraint inv_dashboard_tile_grid_ck check(
+  (grid_column is null and grid_row is null) or
+  (grid_column is not null and grid_row is not null and
+   grid_column between 1 and 3 and grid_column=trunc(grid_column) and
+   grid_row between 1 and 40 and grid_row=trunc(grid_row)))
+)
+/
+declare
+ n number;
+begin
+ select count(*) into n from user_tab_columns where table_name='INV_DASHBOARD_TILE' and column_name='DISPLAY_ORDER';
+ if n=0 then
+  execute immediate 'alter table inv_dashboard_tile add (
+   display_order number check(display_order>0 and display_order=trunc(display_order)),
+   column_span number default 1 not null check(column_span in (1,2)),
+   row_span number default 1 not null check(row_span in (1,2)))';
+ end if;
+end;
+/
+declare
+ n number;
+begin
+ select count(*) into n from user_tab_columns where table_name='INV_DASHBOARD_TILE' and column_name='GRID_COLUMN';
+ if n=0 then
+  execute immediate 'alter table inv_dashboard_tile add (grid_column number,grid_row number)';
+ end if;
+ select count(*) into n from user_constraints where constraint_name='INV_DASHBOARD_TILE_GRID_CK' and table_name='INV_DASHBOARD_TILE';
+ if n=0 then
+  execute immediate 'alter table inv_dashboard_tile add constraint inv_dashboard_tile_grid_ck check(
+   (grid_column is null and grid_row is null) or
+   (grid_column is not null and grid_row is not null and
+    grid_column between 1 and 3 and grid_column=trunc(grid_column) and
+    grid_row between 1 and 40 and grid_row=trunc(grid_row)))';
+ end if;
+end;
+/
+create index if not exists inv_dashboard_tile_order_ix on inv_dashboard_tile(dashboard_id,tile_id)
+/
+create table if not exists inv_dashboard_tile_snapshot (
+ tile_id number primary key references inv_dashboard_tile on delete cascade,
+ permission varchar2(10) not null check(permission in ('ADMIN','REVIEW')),
+ result_rows clob not null check(result_rows is json strict with unique keys),
+ query_sql varchar2(2000 char) not null,
+ refreshed_at timestamp with time zone default systimestamp not null
 )
 /
 create table if not exists inv_settings (
