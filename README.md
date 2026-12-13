@@ -99,7 +99,7 @@ La fuente editable está en `apex/app`. La release lleva un export SQL generado 
 
 ### Consultar con Select AI
 
-En Deploy Studio, selecciona **Prepare Grok 4.7 profile** al crear o reutilizar Oracle Autonomous AI Database en Ashburn, Chicago o Phoenix. En APEX, un administrador activa **Settings → AI Assistant** y confirma el envío de preguntas a OCI Generative AI y xAI. Puede configurar el máximo entre 1 y 1.000 caracteres. El valor inicial es 500.
+En Deploy Studio, selecciona **Prepare Grok 4.7 profile** al crear o reutilizar Oracle Autonomous AI Database en Ashburn, Chicago o Phoenix. En APEX, un administrador activa **Settings → AI Assistant** y confirma el envío de preguntas a OCI Generative AI y xAI. En **Model**, Grok 4.7 es el valor inicial y Grok 4.3 es la alternativa. El máximo por pregunta admite de 1 a 1.000 caracteres y empieza en 500. **Query instructions** muestra un contador de hasta 2.000 caracteres de Markdown.
 
 Abre **AI Assistant** para consultar ejecuciones, plantillas o importes extraídos de lotes por campo y moneda. Puedes guardar las visualizaciones en **Dashboards**. [Tutorial](docs/tutorial.md#guardar-una-visualización-en-dashboards) · [Flujo de Select AI](docs/arquitectura/README.md#oci-generative-ai)
 

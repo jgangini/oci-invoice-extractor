@@ -70,7 +70,7 @@
     ],
     "repository": {
       "url": "https://github.com/jgangini/oci-invoice-extractor.git",
-      "revision": "7f50550f7457b2a24ddd9e37434c286d322fa1e0"
+      "revision": "a59b9f40005b1184ec4f85642ee3e6960c022f4d"
     }
   },
   "layout": {
@@ -150,8 +150,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 118,
-          "end_line": 123
+          "line": 131,
+          "end_line": 136
         }
       ]
     },
@@ -175,8 +175,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 146,
-          "end_line": 148
+          "line": 159,
+          "end_line": 161
         }
       ]
     },
@@ -208,8 +208,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 150,
-          "end_line": 153
+          "line": 163,
+          "end_line": 166
         }
       ]
     },
@@ -247,8 +247,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 132,
-          "end_line": 137
+          "line": 145,
+          "end_line": 150
         },
         {
           "path": "database/api.sql",
@@ -294,8 +294,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 139,
-          "end_line": 144
+          "line": 152,
+          "end_line": 157
         }
       ]
     },
@@ -378,13 +378,13 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 155,
-          "end_line": 164
+          "line": 168,
+          "end_line": 177
         },
         {
           "path": "database/schema.sql",
-          "line": 166,
-          "end_line": 167
+          "line": 179,
+          "end_line": 180
         },
         {
           "path": "database/api.sql",
@@ -435,8 +435,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 169,
-          "end_line": 173
+          "line": 182,
+          "end_line": 186
         }
       ]
     },
@@ -494,8 +494,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 175,
-          "end_line": 181
+          "line": 188,
+          "end_line": 194
         }
       ]
     },
@@ -571,8 +571,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 183,
-          "end_line": 190
+          "line": 196,
+          "end_line": 203
         }
       ]
     },
@@ -614,8 +614,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 206,
-          "end_line": 210
+          "line": 219,
+          "end_line": 223
         },
         {
           "path": "database/api.sql",
@@ -658,8 +658,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 229,
-          "end_line": 233
+          "line": 242,
+          "end_line": 246
         }
       ]
     },
@@ -747,13 +747,13 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 235,
-          "end_line": 244
+          "line": 248,
+          "end_line": 257
         },
         {
           "path": "database/schema.sql",
-          "line": 253,
-          "end_line": 253
+          "line": 266,
+          "end_line": 266
         },
         {
           "path": "database/uploads.sql",
@@ -815,8 +815,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 279,
-          "end_line": 287
+          "line": 292,
+          "end_line": 300
         }
       ]
     },
@@ -840,8 +840,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 125,
-          "end_line": 130
+          "line": 138,
+          "end_line": 143
         }
       ]
     },
@@ -890,8 +890,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 257,
-          "end_line": 264
+          "line": 270,
+          "end_line": 277
         },
         {
           "path": "database/api.sql",
@@ -921,6 +921,10 @@
           "type": "VARCHAR2(2000 CHAR)"
         },
         {
+          "name": "model_id",
+          "type": "VARCHAR2(30)"
+        },
+        {
           "name": "max_question_chars",
           "type": "NUMBER"
         },
@@ -933,7 +937,7 @@
         {
           "path": "database/schema.sql",
           "line": 17,
-          "end_line": 24
+          "end_line": 26
         }
       ]
     },
@@ -978,8 +982,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 37,
-          "end_line": 45
+          "line": 50,
+          "end_line": 58
         }
       ]
     },
@@ -1017,8 +1021,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 49,
-          "end_line": 55
+          "line": 62,
+          "end_line": 68
         }
       ]
     },
@@ -1084,8 +1088,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 59,
-          "end_line": 77
+          "line": 72,
+          "end_line": 90
         }
       ]
     },
@@ -1126,8 +1130,8 @@
       "sources": [
         {
           "path": "database/schema.sql",
-          "line": 110,
-          "end_line": 116
+          "line": 123,
+          "end_line": 129
         }
       ]
     }

@@ -15,7 +15,7 @@ Descarga el HTML para abrir el diagrama interactivo en un navegador. Incluye las
 | Lotes ZIP | `INV_BATCH`, `INV_DOCUMENT`, `INV_DOC_CHECKPOINT` | Revisión del archivo, miembros PDF y avance por documento y generación. |
 | Extracción de lotes | `INV_RUN`, `INV_RESULT`, `INV_REVIEW` | Ejecuciones, valores extraídos con evidencia y decisiones humanas. |
 | Procesamiento directo | `INV_PDF_TEST`, `INV_TEST_PAGE`, `INV_DIRECT_REVIEW` | Original identificado en Object Storage, resultados JSON, miniaturas y decisiones por campo. |
-| Select AI | `INV_QUERY_SETTING`, `INV_QUERY_MEMORY` | Preferencias del asistente y últimos filtros validados por operador y sesión. |
+| Select AI | `INV_QUERY_SETTING`, `INV_QUERY_MEMORY` | Modelo seleccionado, instrucciones, límite de pregunta y últimos filtros validados por operador y sesión. |
 | Dashboards | `INV_DASHBOARD`, `INV_DASHBOARD_TILE`, `INV_DASHBOARD_TILE_SNAPSHOT` | Propietario, visualizaciones, disposición y último resultado válido por tarjeta. |
 
 ## Identidad e integridad

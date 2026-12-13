@@ -15,7 +15,7 @@ Python cubre la extracción, la previsualización, los controles de APEX y los h
 
 ## Pruebas de Select AI
 
-Chromium ejercita el asistente, el borrador tras recargar, las conversaciones, la configuración del límite y el guardado y actualización de tarjetas. Las pruebas del export comparan las regiones y los procesos APEX con el código editable. Terraform verifica que la política de inferencia se crea al preparar el perfil con IAM administrado y limita el acceso a la base y al modelo declarados.
+Chromium ejercita el asistente, el borrador tras recargar, las conversaciones, el cambio de modelo con confirmación, la configuración del límite, el contador de instrucciones y el guardado y actualización de tarjetas. Las pruebas del export comparan las regiones y los procesos APEX con el código editable. Terraform verifica que la política de inferencia se crea al preparar el perfil con IAM administrado y limita el acceso a la base y a los dos modelos admitidos.
 
 El siguiente comando usa un contenedor Oracle Free desechable. Usa datos sintéticos y un doble de Select AI para probar filtros, importes por moneda, aislamiento por rol y sesión, y guardado y actualización de dashboards.
 
@@ -26,7 +26,7 @@ uv run --locked python scripts/prove_select_ai.py --baseline-schema ruta/al/sche
 docker stop invoice-select-ai-oracle
 ```
 
-Con el DDL anterior, la prueba comprueba que la actualización conserva los datos y se puede repetir. Para validar el flujo con Grok en OCI, usa un despliegue de prueba y compara consultas sintéticas con resultados Oracle de referencia. [Prueba SQL](../tests/sql/query_agent.sql)
+El doble de Select AI comprueba que cada solicitud usa el modelo guardado y recibe el prompt CLOB con ambos campos en sus límites. Con el DDL anterior, la prueba verifica que la actualización asigna Grok 4.7 y conserva las preferencias y los datos existentes. Para validar el flujo con Grok en OCI, usa un despliegue de prueba y compara consultas sintéticas con resultados Oracle de referencia. [Prueba SQL](../tests/sql/query_agent.sql)
 
 En un despliegue APEX de prueba con el workspace `INVOICES` y el operador `INVOICE_ADMIN`, ejecuta `tests/sql/direct_review.sql` en el esquema `INV_DATA` con una conexión que pueda crear sesiones APEX del workspace. La prueba revierte los registros sintéticos y comprueba aprobación, corrección, conservación del original, estado pendiente y aislamiento por operador. En la misma conexión, `tests/sql/template_delete.sql` comprueba el borrado de una plantilla sin uso, la baja de su prefijo y la conservación de las versiones usadas por el historial. También revierte sus datos sintéticos.
 
